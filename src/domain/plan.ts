@@ -55,17 +55,24 @@ function mergeRequirements(
 /** Original ingredient id → the ingredient this meal uses instead. */
 export type SubstitutionMap = ReadonlyMap<string, string>;
 
+/** How much to multiply every line by for a requested portion count. */
+export function portionFactor(portions: number, recipeServings: number): number {
+  if (recipeServings <= 0) throw new Error("Recipe servings must be greater than zero");
+  return Math.max(0, portions) / recipeServings;
+}
+
+/** Scale a displayed line quantity; null passes through as "to taste". */
+export function scaleQuantity(quantity: number | null, factor: number): number | null {
+  return quantity === null ? null : roundAmount(quantity * factor);
+}
+
 export function scaleRecipe(
   lines: readonly RecipeLine[],
   servings: { readonly portions: number; readonly recipeServings: number },
   ingredients: ReadonlyMap<string, IngredientUnits>,
   substitutions: SubstitutionMap = new Map(),
 ): ScaledRecipe {
-  if (servings.recipeServings <= 0) {
-    throw new Error("Recipe servings must be greater than zero");
-  }
-
-  const factor = Math.max(0, servings.portions) / servings.recipeServings;
+  const factor = portionFactor(servings.portions, servings.recipeServings);
   const totals = new Map<string, number>();
   const unresolved: UnresolvedLine[] = [];
 
