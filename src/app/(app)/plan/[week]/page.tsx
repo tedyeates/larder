@@ -35,8 +35,9 @@ export default async function WeekPage({
   const [{ week }, query] = await Promise.all([params, searchParams]);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(week)) redirect(`/plan/${currentWeek()}`);
 
-  const view = query.view === "cooks" ? "cooks" : "board";
-  const viewSuffix = view === "cooks" ? "?view=cooks" : "";
+  // The cooking list is the everyday view; the board is for planning.
+  const view = query.view === "board" ? "board" : "cooks";
+  const viewSuffix = view === "board" ? "?view=board" : "";
 
   const { data: session } = await auth.getSession();
   if (!session?.user) redirect("/auth/sign-in");
@@ -91,17 +92,6 @@ export default async function WeekPage({
       <div className="mb-5 grid grid-cols-2 gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-900">
         <Link
           href={`/plan/${week}`}
-          aria-current={view === "board" ? "page" : undefined}
-          className={`rounded-md px-3 py-1.5 text-center text-sm ${
-            view === "board"
-              ? "bg-white font-medium shadow-sm dark:bg-neutral-800"
-              : "text-neutral-500"
-          }`}
-        >
-          Plan board
-        </Link>
-        <Link
-          href={`/plan/${week}?view=cooks`}
           aria-current={view === "cooks" ? "page" : undefined}
           className={`rounded-md px-3 py-1.5 text-center text-sm ${
             view === "cooks"
@@ -110,6 +100,17 @@ export default async function WeekPage({
           }`}
         >
           Cooking list
+        </Link>
+        <Link
+          href={`/plan/${week}?view=board`}
+          aria-current={view === "board" ? "page" : undefined}
+          className={`rounded-md px-3 py-1.5 text-center text-sm ${
+            view === "board"
+              ? "bg-white font-medium shadow-sm dark:bg-neutral-800"
+              : "text-neutral-500"
+          }`}
+        >
+          Plan board
         </Link>
       </div>
 
