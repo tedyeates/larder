@@ -16,6 +16,7 @@ import {
 } from "@/db/schema";
 import { daysBetween } from "@/domain/dates";
 import { balance } from "@/domain/ledger";
+import { buyPackFor, packNote } from "@/domain/packs";
 import { diffAgainstPantry, planRequirements } from "@/domain/plan";
 import {
   assertUnitCode,
@@ -523,7 +524,7 @@ export function buildLarderServer(userId: string): McpServer {
     {
       title: "Add shopping items",
       description:
-        "Add extra items to the open shopping list: ingredients by id or name, or free-text extras such as birthday candles. Use for things outside the planned recipe shortfalls; the human still ticks and buys them.",
+        "Add extra items to the open shopping list: ingredients by id or name, or free-text extras such as birthday candles. For a catalogue ingredient, omitting quantity uses the pantry's default buy size. Use for things outside the planned recipe shortfalls; the human still ticks and buys them.",
       inputSchema: {
         items: z.array(shoppingExtraInput).min(1).max(30),
       },
@@ -567,6 +568,17 @@ export function buildLarderServer(userId: string): McpServer {
         if (item.unit !== undefined && parsedUnit === null) {
           problems.push(`${at}: "${item.unit}" is not a unit Larder knows.`);
         }
+        const pack =
+          ingredient === undefined
+            ? null
+            : buyPackFor({
+                id: ingredient.id,
+                name: ingredient.name,
+                stockUnit: ingredient.stockUnit as UnitCode,
+                gramsPer: ingredient.gramsPer ?? undefined,
+                defaultBuySize: ingredient.defaultBuySize,
+                defaultBuyUnit: ingredient.defaultBuyUnit,
+              });
         const unit =
           parsedUnit ??
           (ingredient === undefined ? null : baseUnitFor(ingredient.stockUnit as UnitCode));
@@ -574,9 +586,9 @@ export function buildLarderServer(userId: string): McpServer {
         return {
           ingredientId: ingredient?.id ?? null,
           label: label ?? "",
-          quantity: item.quantity ?? null,
+          quantity: item.quantity ?? pack?.baseSize ?? null,
           unit,
-          note: item.note ?? null,
+          note: item.note ?? (item.quantity === undefined && pack ? packNote(1, pack) : null),
           buyOn: item.buy_on ?? null,
         };
       });
