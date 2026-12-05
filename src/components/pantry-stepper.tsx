@@ -30,7 +30,7 @@ export function PantryStepper({ row }: { row: PantryRow }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [step, setStep] = useState(() => defaultPantryStep(row.stockUnit));
-  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const units = unitsFor(row);
   const base = baseUnitFor(row.stockUnit);
   const options = pantryStepOptions(row.stockUnit);
@@ -55,7 +55,7 @@ export function PantryStepper({ row }: { row: PantryRow }) {
       data.set("unit", base);
       data.set("mode", direction);
       const result = await adjustStock(data);
-      setMessage(result.error ?? result.message ?? null);
+      setError(result.error ?? null);
       if (!result.error) router.refresh();
     });
   }
@@ -114,9 +114,12 @@ export function PantryStepper({ row }: { row: PantryRow }) {
           </span>
         </label>
       </div>
-      {message !== null && (
-        <span role="status" className="max-w-48 text-right text-[11px] text-neutral-500">
-          {message}
+      {error !== null && (
+        <span
+          role="alert"
+          className="max-w-40 text-right text-[11px] text-red-600 dark:text-red-400"
+        >
+          {error}
         </span>
       )}
     </div>
