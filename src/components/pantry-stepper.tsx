@@ -61,42 +61,58 @@ export function PantryStepper({ row }: { row: PantryRow }) {
   }
 
   const label = formatQuantity(step, units);
-  const outOfStock = row.onHand <= 0;
+  const outOfStock = row.status === "Out";
 
   return (
-    <div className="flex flex-col items-end gap-1">
-      <div className="flex items-center gap-1">
-        <button
-          type="button"
-          aria-label={`Use ${label} of ${row.name}`}
-          onClick={() => move("use")}
-          disabled={pending || outOfStock}
-          className="grid h-8 w-8 place-items-center rounded-full border border-neutral-300 text-neutral-700 disabled:opacity-40 dark:border-neutral-700 dark:text-neutral-300"
-        >
-          <Minus size={14} />
-        </button>
-        <select
-          aria-label={`Step size for ${row.name}`}
-          value={step}
-          onChange={(event) => choose(Number(event.target.value))}
-          disabled={pending}
-          className="h-8 rounded-full border border-neutral-300 bg-transparent px-2 text-xs tabular-nums dark:border-neutral-700 dark:bg-neutral-950"
-        >
-          {allOptions.map((option) => (
-            <option key={option} value={option}>
-              {formatQuantity(option, units)}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          aria-label={`Add ${label} of ${row.name}`}
-          onClick={() => move("add")}
-          disabled={pending}
-          className="grid h-8 w-8 place-items-center rounded-full border border-neutral-300 text-neutral-700 disabled:opacity-40 dark:border-neutral-700 dark:text-neutral-300"
-        >
-          <Plus size={14} />
-        </button>
+    <div
+      className="flex flex-col items-end gap-1"
+      // Keep taps on the stepper from starting the row's swipe gesture.
+      onPointerDown={(event) => event.stopPropagation()}
+    >
+      <div className="flex items-stretch">
+        <div className="flex flex-col overflow-hidden rounded-l-lg border border-neutral-300 dark:border-neutral-700">
+          <button
+            type="button"
+            aria-label={`Add ${label} of ${row.name}`}
+            onClick={() => move("add")}
+            disabled={pending}
+            className="grid h-7 w-9 place-items-center border-b border-neutral-300 text-neutral-700 disabled:opacity-40 dark:border-neutral-700 dark:text-neutral-300"
+          >
+            <Plus size={13} />
+          </button>
+          <button
+            type="button"
+            aria-label={`Use ${label} of ${row.name}`}
+            onClick={() => move("use")}
+            disabled={pending || outOfStock}
+            className="grid h-7 w-9 place-items-center text-neutral-700 disabled:opacity-40 dark:text-neutral-300"
+          >
+            <Minus size={13} />
+          </button>
+        </div>
+
+        <label className="relative flex w-12 flex-col items-center justify-center rounded-r-lg border border-l-0 border-neutral-300 px-1 text-center dark:border-neutral-700">
+          <select
+            aria-label={`Step size for ${row.name}`}
+            title="Change the add / use step"
+            value={step}
+            onChange={(event) => choose(Number(event.target.value))}
+            disabled={pending}
+            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+          >
+            {allOptions.map((option) => (
+              <option key={option} value={option}>
+                {formatQuantity(option, units)}
+              </option>
+            ))}
+          </select>
+          <span className="pointer-events-none text-[10px] leading-tight font-medium tabular-nums">
+            {label}
+          </span>
+          <span className="pointer-events-none text-[9px] leading-tight text-neutral-500">
+            step
+          </span>
+        </label>
       </div>
       {message !== null && (
         <span role="status" className="max-w-48 text-right text-[11px] text-neutral-500">
