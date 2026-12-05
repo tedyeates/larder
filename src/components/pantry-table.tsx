@@ -187,65 +187,70 @@ export function PantryTable({
               </h2>
               <ul className="divide-y divide-neutral-200 overflow-hidden rounded-xl border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
                 {group.rows.map((row) => (
-                  <li key={row.id}>
-                    <SwipeActions
-                      actions={[
-                        {
-                          key: "adjust",
-                          label: "Adjust",
-                          icon: <Pencil size={15} />,
-                          onClick: () => setSelected(row),
-                          tone: "primary",
-                        },
-                        {
-                          key: "edit",
-                          label: "Edit",
-                          icon: <Cog size={15} />,
-                          onClick: () => setEditing(row),
-                        },
-                        ...(row.onHand > 0
-                          ? [
-                              {
-                                key: "clear",
-                                label: "Clear",
-                                icon: <Eraser size={15} />,
-                                onClick: () => clear(row),
-                              },
-                            ]
-                          : []),
-                      ]}
-                    >
-                      <div className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-medium">{row.name}</p>
-                          <p className="text-xs text-neutral-500">
-                            {row.onHand <= 0
-                              ? row.ranOutLabel === null
-                                ? "Not in stock"
-                                : `Ran out ${row.ranOutLabel}`
-                              : row.useBy === null
-                                ? "No use-by"
-                                : `Use by ${row.useBy}`}
-                            {row.expired ? " · expired" : ""}
-                          </p>
-                        </div>
+                  <li key={row.id} className="flex items-stretch">
+                    <div className="min-w-0 flex-1">
+                      <SwipeActions
+                        actions={[
+                          {
+                            key: "adjust",
+                            label: "Adjust",
+                            icon: <Pencil size={15} />,
+                            onClick: () => setSelected(row),
+                            tone: "primary",
+                          },
+                          {
+                            key: "edit",
+                            label: "Edit",
+                            icon: <Cog size={15} />,
+                            onClick: () => setEditing(row),
+                          },
+                          ...(row.onHand > 0
+                            ? [
+                                {
+                                  key: "clear",
+                                  label: "Clear",
+                                  icon: <Eraser size={15} />,
+                                  onClick: () => clear(row),
+                                },
+                              ]
+                            : []),
+                        ]}
+                      >
+                        <div className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-medium">{row.name}</p>
+                            <p className="text-xs text-neutral-500">
+                              {row.onHand <= 0
+                                ? row.ranOutLabel === null
+                                  ? "Not in stock"
+                                  : `Ran out ${row.ranOutLabel}`
+                                : row.useBy === null
+                                  ? "No use-by"
+                                  : `Use by ${row.useBy}`}
+                              {row.expired ? " · expired" : ""}
+                            </p>
+                          </div>
 
-                        <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:flex-nowrap sm:gap-3">
-                          <span className="text-sm tabular-nums">{row.display}</span>
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-xs font-medium ${chipClass(row)}`}
-                          >
-                            {row.status}
-                          </span>
-                          {row.low && row.status !== "Low" && (
-                            <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-xs text-neutral-600 dark:bg-neutral-900 dark:text-neutral-400">
-                              low
+                          <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:flex-nowrap sm:gap-3">
+                            <span className="text-sm tabular-nums">{row.display}</span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-xs font-medium ${chipClass(row)}`}
+                            >
+                              {row.status}
                             </span>
-                          )}
-                          <PantryStepper row={row} />
+                            {row.low && row.status !== "Low" && (
+                              <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-xs text-neutral-600 dark:bg-neutral-900 dark:text-neutral-400">
+                                low
+                              </span>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    </SwipeActions>
+                      </SwipeActions>
+                    </div>
+
+                    <div className="flex shrink-0 items-center border-l border-neutral-200 bg-white px-1.5 dark:border-neutral-800 dark:bg-neutral-950">
+                      <PantryStepper row={row} />
+                    </div>
                   </li>
                 ))}
               </ul>

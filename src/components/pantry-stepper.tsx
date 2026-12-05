@@ -91,7 +91,7 @@ export function PantryStepper({ row }: { row: PantryRow }) {
           </button>
         </div>
 
-        <label className="relative flex w-12 flex-col items-center justify-center rounded-r-lg border border-l-0 border-neutral-300 px-1 text-center dark:border-neutral-700">
+        <label className="relative flex w-10 flex-col items-center justify-center rounded-r-lg border border-l-0 border-neutral-300 px-0.5 text-center dark:border-neutral-700">
           <select
             aria-label={`Step size for ${row.name}`}
             title="Change the add / use step"
