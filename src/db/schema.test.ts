@@ -187,6 +187,23 @@ describe("constraints", () => {
     expect(result.rows[0]?.ai_notes).toBe("Serve with a salad");
   });
 
+  it("stores equipment separately from food stock", async () => {
+    await db.query(
+      `insert into equipment (user_id, name, quantity, notes)
+       values ($1, '20 cm springform tin', 1, 'Loose base')`,
+      [userId],
+    );
+    const result = await db.query<{ name: string; quantity: number; notes: string }>(
+      "select name, quantity, notes from equipment where user_id = $1",
+      [userId],
+    );
+    expect(result.rows[0]).toEqual({
+      name: "20 cm springform tin",
+      quantity: 1,
+      notes: "Loose base",
+    });
+  });
+
   it("allows a negative entry, because consumption is recorded that way", async () => {
     await expect(
       db.query(

@@ -11,6 +11,7 @@ import {
   mealPlans,
   recipeIngredients,
   recipes,
+  shoppingItems,
   stockEntries,
 } from "@/db/schema";
 import { daysBetween } from "@/domain/dates";
@@ -18,6 +19,7 @@ import { balance } from "@/domain/ledger";
 import { diffAgainstPantry, planRequirements } from "@/domain/plan";
 import {
   assertUnitCode,
+  baseUnitFor,
   entryUnits,
   isUnitCode,
   parseUnit,
@@ -25,8 +27,10 @@ import {
   type UnitCode,
 } from "@/domain/units";
 import { ensureCategory } from "@/lib/categories";
+import { listEquipment } from "@/lib/equipment";
 import { getPantryRows } from "@/lib/pantry";
 import { currentWeek, ensurePlan, listLeftovers, loadWeek } from "@/lib/plan";
+import { getOpenList } from "@/lib/shop";
 import { slugify } from "@/lib/slug";
 
 const INSTRUCTIONS = `Larder is a deterministic pantry and meal-planning ledger.
@@ -49,6 +53,10 @@ Rules that matter:
 - When the library has nothing suitable, source a recipe from the web, present it
   with its source link, and only save it after the human agrees. Resolve ingredient
   names with list_ingredients first; create_ingredient for anything genuinely new.
+- Equipment is separate from food stock. Call list_equipment before assuming a
+  tin, tray or tool size is available.
+- You may add extras to the shopping list with add_shopping_items. Use it for
+  things outside a recipe's ingredient list, not for normal plan shortfalls.
 
 You cannot cook, tick shopping items, or adjust stock. The human confirms reality.`;
 
@@ -495,6 +503,118 @@ export function buildLarderServer(userId: string): McpServer {
         unresolved: unresolved.map((line) => ({ recipe_id: line.recipeId, detail: line.detail })),
       });
     },
+  );
+
+  const shoppingExtraInput = z.object({
+    label: z.string().trim().min(1).max(80).optional(),
+    ingredient: z.string().trim().min(1).max(120).optional(),
+    ingredient_id: z.uuid().optional(),
+    quantity: z.number().positive().max(1_000_000).optional(),
+    unit: z.string().trim().min(1).max(16).optional(),
+    buy_on: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
+    note: z.string().trim().max(200).optional(),
+  });
+
+  server.registerTool(
+    "add_shopping_items",
+    {
+      title: "Add shopping items",
+      description:
+        "Add extra items to the open shopping list: ingredients by id or name, or free-text extras such as birthday candles. Use for things outside the planned recipe shortfalls; the human still ticks and buys them.",
+      inputSchema: {
+        items: z.array(shoppingExtraInput).min(1).max(30),
+      },
+    },
+    async ({ items }) => {
+      const db = getDb();
+      const catalogue = await db.select().from(ingredients).where(eq(ingredients.userId, userId));
+      const byId = new Map(catalogue.map((item) => [item.id, item]));
+      const byName = new Map<string, (typeof catalogue)[number]>();
+      for (const item of catalogue) {
+        byName.set(item.name.toLowerCase(), item);
+        for (const alias of item.aliases) byName.set(alias.toLowerCase(), item);
+      }
+
+      const problems: string[] = [];
+      const rows = items.map((item, index) => {
+        const at = `Item ${index + 1}`;
+        const ingredient = item.ingredient_id
+          ? byId.get(item.ingredient_id)
+          : item.ingredient
+            ? byName.get(item.ingredient.toLowerCase())
+            : undefined;
+
+        if (item.ingredient_id !== undefined && ingredient === undefined) {
+          problems.push(`${at}: no ingredient with id ${item.ingredient_id}.`);
+        }
+        if (
+          item.ingredient_id === undefined &&
+          item.ingredient !== undefined &&
+          ingredient === undefined
+        ) {
+          problems.push(`${at}: no ingredient or alias named "${item.ingredient}".`);
+        }
+
+        const label = item.label ?? ingredient?.name;
+        if (label === undefined || label === "") {
+          problems.push(`${at}: give a label or a catalogue ingredient.`);
+        }
+
+        const parsedUnit = item.unit === undefined ? null : parseUnit(item.unit);
+        if (item.unit !== undefined && parsedUnit === null) {
+          problems.push(`${at}: "${item.unit}" is not a unit Larder knows.`);
+        }
+        const unit =
+          parsedUnit ??
+          (ingredient === undefined ? null : baseUnitFor(ingredient.stockUnit as UnitCode));
+
+        return {
+          ingredientId: ingredient?.id ?? null,
+          label: label ?? "",
+          quantity: item.quantity ?? null,
+          unit,
+          note: item.note ?? null,
+          buyOn: item.buy_on ?? null,
+        };
+      });
+
+      if (problems.length > 0) return text({ error: problems, added: [] });
+
+      const list = await getOpenList(userId);
+      await db.insert(shoppingItems).values(
+        rows.map((row) => ({
+          ...row,
+          listId: list.id,
+          origin: "manual" as const,
+          status: "pending" as const,
+        })),
+      );
+
+      revalidatePath("/shop");
+      return text({
+        list: list.name,
+        added: rows.map((row) => ({
+          label: row.label,
+          quantity: row.quantity,
+          unit: row.unit,
+          buy_on: row.buyOn,
+        })),
+      });
+    },
+  );
+
+  server.registerTool(
+    "list_equipment",
+    {
+      title: "List equipment",
+      description:
+        "Non-food kit in the pantry: tins, trays, tools and their sizes. Check this before proposing a recipe that needs specific equipment.",
+      inputSchema: {},
+    },
+    async () => text(await listEquipment(userId)),
   );
 
   server.registerTool(

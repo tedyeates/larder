@@ -70,6 +70,8 @@ get 401, the token is wrong. If you get 503, the server has no token configured.
 - \`search_recipes({ query?, limit? })\`
 - \`get_recipe({ recipe_id })\`
 - \`propose_shopping_list({ week_start? })\`
+- \`add_shopping_items({ items[] })\` — add extras or free-text items to the open list; the human still ticks and buys them
+- \`list_equipment()\` — tins, trays and tools, separate from food stock
 - \`list_ingredients({ query?, limit? })\`
 - \`create_ingredient({ name, stock_unit, category?, grams_per_unit?, grams_per? })\` — idempotent; passing \`grams_per\` repairs an existing ingredient
 - \`create_recipe({ title, servings, source_url?, steps?, ai_notes?, ingredients[] })\` — recipe units may be written as \`cups\`, \`tablespoons\`, \`grams\`, etc.
@@ -87,6 +89,7 @@ until then it affects neither shopping nor cooking. An entry with
 \`kind: "leftover"\` is a planned leftover: it deducts nothing.
 
 Cooking, ticking shopping items, and stock adjustments remain human actions.
+The agent may add extras to the shopping list, but the human confirms the shop.
 
 ## Notes
 
