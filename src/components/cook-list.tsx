@@ -7,6 +7,7 @@ import { useState, useTransition } from "react";
 import { cookEntry } from "@/actions/cook";
 import { setLeftoverPortions } from "@/actions/plan";
 import { daysBetween } from "@/domain/dates";
+import { SLOTS } from "@/domain/slots";
 import type { LeftoverOption, PlanEntryView } from "@/lib/plan";
 
 const DAY_LABEL = new Intl.DateTimeFormat("en-GB", {
@@ -94,7 +95,7 @@ export function CookList({
   const cooks = entries
     .filter((entry) => entry.kind === "recipe" && entry.recipeId !== null)
     .filter((entry) => entry.status === "planned" || entry.status === "cooked")
-    .sort((a, b) => a.day.localeCompare(b.day) || a.slot.localeCompare(b.slot));
+    .sort((a, b) => a.day.localeCompare(b.day) || SLOTS.indexOf(a.slot) - SLOTS.indexOf(b.slot));
 
   const toCook = cooks.filter((entry) => entry.status === "planned");
   const cooked = cooks.filter((entry) => entry.status === "cooked");
@@ -137,8 +138,8 @@ export function CookList({
               {entry.title}
             </Link>
             <p className="mt-0.5 text-xs text-neutral-500">
-              {dayLabel(entry.day)} · {entry.slot} · makes {entry.portions}{" "}
-              {entry.portions === 1 ? "portion" : "portions"}
+              {dayLabel(entry.day)} · <span className="capitalize">{entry.slot}</span> · makes{" "}
+              {entry.portions} {entry.portions === 1 ? "portion" : "portions"}
             </p>
           </div>
 

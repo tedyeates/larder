@@ -55,7 +55,7 @@ export const categories = pgTable(
 export const stockReason = pgEnum("stock_reason", ["purchase", "cook", "adjust", "discard"]);
 
 export const planStatus = pgEnum("plan_status", ["draft", "active", "archived"]);
-export const planSlot = pgEnum("plan_slot", ["lunch", "dinner"]);
+export const planSlot = pgEnum("plan_slot", ["breakfast", "lunch", "dinner"]);
 export const planEntryKind = pgEnum("plan_entry_kind", ["recipe", "leftover"]);
 export const planEntryStatus = pgEnum("plan_entry_status", [
   "planned",

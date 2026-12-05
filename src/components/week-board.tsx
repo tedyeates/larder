@@ -16,6 +16,7 @@ import {
 } from "@/actions/plan";
 import { generateShoppingList } from "@/actions/shop";
 import { daysBetween } from "@/domain/dates";
+import { SLOTS } from "@/domain/slots";
 import type {
   IngredientOption,
   LeftoverOption,
@@ -389,8 +390,8 @@ export function WeekBoard({
             <h2 className="text-xs font-medium tracking-wide text-neutral-500 uppercase">
               {dayLabel(day)}
             </h2>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {(["lunch", "dinner"] as const).map((slot) => {
+            <div className="grid gap-2 sm:grid-cols-3">
+              {SLOTS.map((slot) => {
                 const slotEntries = entries.filter((row) => row.day === day && row.slot === slot);
                 return (
                   <div
@@ -458,7 +459,7 @@ export function WeekBoard({
           >
             <div className="flex items-start justify-between">
               <h2 className="text-lg font-semibold">
-                {dayLabel(adding.day)} · {adding.slot}
+                {dayLabel(adding.day)} · <span className="capitalize">{adding.slot}</span>
               </h2>
               <button
                 type="button"
