@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { diffAgainstPantry, planRequirements, type RecipeLine, scaleRecipe } from "./plan";
+import {
+  diffAgainstPantry,
+  planRequirements,
+  portionFactor,
+  type RecipeLine,
+  scaleQuantity,
+  scaleRecipe,
+} from "./plan";
 import type { IngredientUnits } from "./units";
 
 const ingredients = new Map<string, IngredientUnits>([
@@ -18,6 +25,22 @@ const line = (overrides: Partial<RecipeLine>): RecipeLine => ({
 });
 
 const servings = (portions: number, recipeServings = 2) => ({ portions, recipeServings });
+
+describe("portionFactor / scaleQuantity", () => {
+  it("multiplies a two-serving recipe up to six", () => {
+    expect(portionFactor(6, 2)).toBe(3);
+    expect(scaleQuantity(100, 3)).toBe(300);
+  });
+
+  it("scales down and keeps a null amount", () => {
+    expect(scaleQuantity(1, 0.5)).toBe(0.5);
+    expect(scaleQuantity(null, 3)).toBeNull();
+  });
+
+  it("refuses a recipe with no servings", () => {
+    expect(() => portionFactor(2, 0)).toThrow();
+  });
+});
 
 describe("scaleRecipe", () => {
   it("scales by portions over recipe servings", () => {

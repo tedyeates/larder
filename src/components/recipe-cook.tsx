@@ -1,15 +1,28 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, Timer, Volume2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Minus, Plus, Timer, Volume2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { portionFactor, scaleQuantity } from "@/domain/plan";
 import { formatClock, stepTimerSeconds } from "@/domain/steps";
 import { canSpeak, speak, stopSpeaking } from "@/lib/speech";
 
 interface Step {
   readonly text: string;
   readonly timerMinutes?: number;
+}
+
+interface CookIngredient {
+  readonly label: string;
+  readonly quantity: number | null;
+  readonly unit: string | null;
+}
+
+function formatAmount(value: number | null): string {
+  if (value === null) return "";
+  if (Math.abs(value) >= 100) return String(Math.round(value));
+  return String(Math.round(value * 100) / 100);
 }
 
 interface RunningTimer {
@@ -54,11 +67,18 @@ function beep(): void {
 export function RecipeCook({
   steps,
   initialCook = false,
+  recipeServings,
+  initialPortions,
+  ingredients,
 }: {
   steps: readonly Step[];
   initialCook?: boolean;
+  recipeServings: number;
+  initialPortions: number;
+  ingredients: readonly CookIngredient[];
 }) {
   const [cook, setCook] = useState(initialCook);
+  const [portions, setPortions] = useState(initialPortions);
   const [index, setIndex] = useState(0);
   const [timer, setTimer] = useState<RunningTimer | null>(null);
   const [now, setNow] = useState(0);
@@ -107,9 +127,70 @@ export function RecipeCook({
 
   const current = steps[index];
   const remaining = timer === null ? 0 : Math.max(0, (timer.endsAt - now) / 1000);
+  const factor = recipeServings > 0 ? portionFactor(portions, recipeServings) : 1;
+  const scaled = portions !== recipeServings;
+
+  const ingredientPanel = (
+    <div className="mb-4 rounded-xl border border-neutral-200 p-3 dark:border-neutral-800">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h3 className="text-xs font-medium tracking-wide text-neutral-500 uppercase">
+            Ingredients
+          </h3>
+          <p className="text-xs text-neutral-500">
+            {scaled
+              ? `${portions} servings (recipe makes ${recipeServings})`
+              : `${recipeServings} servings`}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            aria-label="One fewer serving"
+            onClick={() => setPortions((value) => Math.max(1, value - 1))}
+            disabled={portions <= 1}
+            className="grid h-8 w-8 place-items-center rounded-full border border-neutral-300 disabled:opacity-40 dark:border-neutral-700"
+          >
+            <Minus size={14} />
+          </button>
+          <span className="w-6 text-center text-sm font-semibold tabular-nums">{portions}</span>
+          <button
+            type="button"
+            aria-label="One more serving"
+            onClick={() => setPortions((value) => Math.min(48, value + 1))}
+            disabled={portions >= 48}
+            className="grid h-8 w-8 place-items-center rounded-full border border-neutral-300 disabled:opacity-40 dark:border-neutral-700"
+          >
+            <Plus size={14} />
+          </button>
+        </div>
+      </div>
+
+      <ul className="mt-2 space-y-1 text-sm">
+        {ingredients.map((ingredient) => (
+          <li
+            key={`${ingredient.label}-${ingredient.quantity ?? "x"}-${ingredient.unit ?? ""}`}
+            className="flex items-baseline justify-between gap-3"
+          >
+            <span className="min-w-0">{ingredient.label}</span>
+            {ingredient.quantity !== null && ingredient.unit !== null && (
+              <span className="shrink-0 tabular-nums text-neutral-600 dark:text-neutral-300">
+                {formatAmount(scaleQuantity(ingredient.quantity, factor))} {ingredient.unit}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 
   if (steps.length === 0) {
-    return <p className="text-sm text-neutral-500">No steps recorded yet.</p>;
+    return (
+      <section>
+        {cook && ingredientPanel}
+        <p className="text-sm text-neutral-500">No steps recorded yet.</p>
+      </section>
+    );
   }
 
   return (
@@ -127,6 +208,8 @@ export function RecipeCook({
           {cook ? "Exit cook mode" : "Start cooking"}
         </button>
       </div>
+
+      {cook && ingredientPanel}
 
       {cook && current ? (
         <div className="space-y-4 rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
@@ -197,7 +280,7 @@ export function RecipeCook({
           {steps.map((step, stepIndex) => {
             const seconds = stepTimerSeconds(step.text, step.timerMinutes);
             return (
-              <li key={`${stepIndex}-${step.text.slice(0, 24)}`} className="flex gap-3">
+              <li key={`${step.text}-${step.timerMinutes ?? ""}`} className="flex gap-3">
                 <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-neutral-900 text-xs font-medium text-white dark:bg-white dark:text-neutral-900">
                   {stepIndex + 1}
                 </span>

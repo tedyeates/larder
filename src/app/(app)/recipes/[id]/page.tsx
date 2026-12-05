@@ -8,18 +8,25 @@ import { RecipeAssistant } from "@/components/recipe-assistant";
 import { RecipeCook } from "@/components/recipe-cook";
 import { getDb } from "@/db";
 import { ingredients, recipeIngredients, recipes } from "@/db/schema";
+import { portionFactor, scaleQuantity } from "@/domain/plan";
 import { auth } from "@/lib/auth/server";
 import { defaultAddTarget } from "@/lib/plan";
 import { getOrCreateAppUser } from "@/lib/users";
 
 export const dynamic = "force-dynamic";
 
+function formatAmount(value: number | null): string {
+  if (value === null) return "";
+  if (Math.abs(value) >= 100) return String(Math.round(value));
+  return String(Math.round(value * 100) / 100);
+}
+
 export default async function RecipePage({
   params,
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ cook?: string }>;
+  searchParams: Promise<{ cook?: string; portions?: string }>;
 }) {
   const [{ id }, query] = await Promise.all([params, searchParams]);
   const { data: session } = await auth.getSession();
@@ -56,6 +63,13 @@ export default async function RecipePage({
   ]);
 
   const totalMinutes = (recipe.prepMinutes ?? 0) + (recipe.cookMinutes ?? 0);
+  const requested = Number(query.portions);
+  const portions =
+    Number.isFinite(requested) && requested > 0
+      ? Math.min(48, Math.max(1, requested))
+      : recipe.servings;
+  const factor = recipe.servings > 0 ? portionFactor(portions, recipe.servings) : 1;
+  const scaled = portions !== recipe.servings;
 
   return (
     <main className="mx-auto max-w-2xl px-5 pt-8 pb-28 sm:px-6">
@@ -68,11 +82,7 @@ export default async function RecipePage({
         <div className="flex items-start justify-between gap-4">
           <h1 className="text-3xl font-semibold tracking-tight text-balance">{recipe.title}</h1>
           <div className="flex shrink-0 flex-wrap items-start justify-end gap-2">
-            <PlanRecipeButton
-              recipeId={recipe.id}
-              servings={recipe.servings}
-              target={target}
-            />
+            <PlanRecipeButton recipeId={recipe.id} servings={portions} target={target} />
             <Link
               href={`/recipes/${recipe.id}/edit`}
               className="rounded-lg border border-neutral-300 px-3 py-1.5 text-sm text-neutral-600 dark:border-neutral-700 dark:text-neutral-300"
@@ -83,7 +93,8 @@ export default async function RecipePage({
           </div>
         </div>
         <p className="text-sm text-neutral-500">
-          {recipe.servings} servings
+          {scaled ? `Scaled to ${portions} servings` : `${recipe.servings} servings`}
+          {scaled ? ` (recipe makes ${recipe.servings})` : ""}
           {totalMinutes > 0 ? ` · ${totalMinutes} min` : ""}
           {recipe.sourceUrl ? " · from a link" : ""}
         </p>
@@ -109,7 +120,7 @@ export default async function RecipePage({
             <li key={line.id} className="px-4 py-2.5 text-sm">
               {line.quantity !== null && line.unit !== null ? (
                 <span className="tabular-nums">
-                  {line.quantity} {line.unit}
+                  {formatAmount(scaleQuantity(line.quantity, factor))} {line.unit}
                 </span>
               ) : null}
               <span className="ml-2">{line.ingredientName ?? line.rawText}</span>
@@ -118,7 +129,17 @@ export default async function RecipePage({
         </ul>
       </section>
 
-      <RecipeCook steps={recipe.steps} initialCook={query.cook === "1"} />
+      <RecipeCook
+        steps={recipe.steps}
+        initialCook={query.cook === "1"}
+        recipeServings={recipe.servings}
+        initialPortions={portions}
+        ingredients={lines.map((line) => ({
+          label: line.ingredientName ?? line.rawText,
+          quantity: line.quantity,
+          unit: line.unit,
+        }))}
+      />
 
       <RecipeAssistant recipeId={recipe.id} title={recipe.title} />
     </main>
