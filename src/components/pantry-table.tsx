@@ -227,6 +227,7 @@ export function PantryTable({
       {editing !== null && (
         <EditIngredientSheet
           row={editing}
+          ingredients={ingredients}
           categories={[...new Set(ingredients.map((item) => item.category))].sort((a, b) =>
             a.localeCompare(b),
           )}

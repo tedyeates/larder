@@ -2,8 +2,14 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { updateIngredientCategory, updateIngredientUnit } from "@/actions/ingredients";
+import {
+  mergeIngredients,
+  updateIngredientBuySize,
+  updateIngredientCategory,
+  updateIngredientUnit,
+} from "@/actions/ingredients";
 import { type UnitCode, unitFamily } from "@/domain/units";
+import type { IngredientOption } from "@/lib/catalogue";
 import type { PantryRow } from "@/lib/pantry";
 import { CategoryPicker } from "./category-picker";
 
@@ -34,15 +40,24 @@ const UNIT_OPTIONS: readonly UnitCode[] = [
 export function EditIngredientSheet({
   row,
   categories,
+  ingredients,
   onClose,
 }: {
   row: PantryRow;
   categories: readonly string[];
+  ingredients: readonly IngredientOption[];
   onClose: () => void;
 }) {
   const router = useRouter();
   const [unit, setUnit] = useState<UnitCode>(row.stockUnit);
   const [category, setCategory] = useState(row.category);
+  const [buySize, setBuySize] = useState(
+    row.defaultBuySize === null ? "" : String(row.defaultBuySize),
+  );
+  const [buyUnit, setBuyUnit] = useState<UnitCode>(
+    (row.defaultBuyUnit ?? row.stockUnit) as UnitCode,
+  );
+  const [mergeTarget, setMergeTarget] = useState("");
   const [hints, setHints] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       Object.entries(row.gramsPer ?? {}).map(([hintUnit, grams]) => [hintUnit, String(grams)]),
@@ -77,6 +92,16 @@ export function EditIngredientSheet({
 
   function save() {
     setError(null);
+
+    const typedSize = buySize.trim();
+    const size = typedSize === "" ? null : Number(typedSize);
+    if (size !== null && (!Number.isFinite(size) || size <= 0)) {
+      setError("The pack size must be a positive number.");
+      return;
+    }
+    const currentBuyUnit = (row.defaultBuyUnit ?? row.stockUnit) as UnitCode;
+    const buyChanged =
+      size !== row.defaultBuySize || (size !== null && buyUnit !== currentBuyUnit);
 
     const hintChanges: Record<string, number | null> = {};
     for (const hintUnit of weightUnits) {
@@ -120,6 +145,41 @@ export function EditIngredientSheet({
         }
       }
 
+      if (buyChanged) {
+        const result = await updateIngredientBuySize({
+          ingredientId: row.id,
+          size,
+          unit: size === null ? null : buyUnit,
+        });
+        if (result.error) {
+          setError(result.error);
+          return;
+        }
+      }
+
+      router.refresh();
+      onClose();
+    });
+  }
+
+  function merge() {
+    const target = ingredients.find((item) => item.id === mergeTarget);
+    if (!target) return;
+    if (
+      !window.confirm(
+        `Merge ${row.name} into ${target.name}? Its stock, recipe lines and shopping items move across, and ${row.name} becomes an alias.`,
+      )
+    ) {
+      return;
+    }
+
+    setError(null);
+    startTransition(async () => {
+      const result = await mergeIngredients({ sourceId: row.id, targetId: target.id });
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
       router.refresh();
       onClose();
     });
@@ -176,6 +236,44 @@ export function EditIngredientSheet({
         </label>
 
         <div className="space-y-1 text-sm">
+          <span className="font-medium">Default pack</span>
+          <div className="flex gap-2">
+            <input
+              type="number"
+              min="0.01"
+              step="any"
+              value={buySize}
+              onChange={(event) => {
+                setBuySize(event.target.value);
+                setError(null);
+              }}
+              placeholder={row.stockUnit === "g" ? "e.g. 500" : "e.g. 1"}
+              aria-label="Pack size"
+              className="min-w-0 flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900"
+            />
+            <select
+              value={buyUnit}
+              onChange={(event) => {
+                setBuyUnit(event.target.value as UnitCode);
+                setError(null);
+              }}
+              aria-label="Pack unit"
+              className="rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900"
+            >
+              {[...new Set([buyUnit, row.stockUnit, ...UNIT_OPTIONS])].map((option) => (
+                <option key={option} value={option}>
+                  {option}
+                </option>
+              ))}
+            </select>
+          </div>
+          <span className="block text-xs text-neutral-500">
+            The pack you normally buy. Shopping rounds a shortfall up to whole packs; leave it
+            empty to buy the exact amount.
+          </span>
+        </div>
+
+        <div className="space-y-1 text-sm">
           <span className="font-medium">Recipe measures</span>
           <div className="flex flex-wrap gap-2">
             {weightUnits.map((hintUnit) => (
@@ -205,6 +303,39 @@ export function EditIngredientSheet({
             Converting updates every existing stock entry, not just the label.
           </p>
         )}
+
+        <div className="space-y-1 border-t border-neutral-200 pt-3 text-sm dark:border-neutral-800">
+          <span className="font-medium">Merge duplicate</span>
+          <span className="block text-xs text-neutral-500">
+            Fold this ingredient into another one. Stock, recipe lines and shopping items move
+            across, and this name becomes an alias.
+          </span>
+          <div className="flex gap-2">
+            <select
+              value={mergeTarget}
+              onChange={(event) => setMergeTarget(event.target.value)}
+              aria-label="Merge into"
+              className="min-w-0 flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900"
+            >
+              <option value="">Keep separate</option>
+              {ingredients
+                .filter((item) => item.id !== row.id)
+                .map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+            </select>
+            <button
+              type="button"
+              onClick={merge}
+              disabled={pending || mergeTarget === ""}
+              className="rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-600 disabled:opacity-40 dark:border-neutral-700 dark:text-neutral-300"
+            >
+              Merge
+            </button>
+          </div>
+        </div>
 
         {error !== null && (
           <p role="alert" className="text-sm text-red-600 dark:text-red-400">

@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { shoppingItems, shoppingLists, ticktickSettings } from "@/db/schema";
+import { todayIso } from "@/domain/dates";
 import { shoppingTaskTitle } from "@/domain/ticktick";
 import { completeShoppingItem, getOpenList, getShoppingRows } from "@/lib/shop";
 
@@ -352,6 +353,8 @@ export async function syncTickTick(userId: string): Promise<TickTickSyncResult> 
 
   for (const row of rows) {
     if (row.status !== "pending") continue;
+    // A purchase scheduled for later is not today's shop.
+    if (row.buyOn !== null && row.buyOn > todayIso()) continue;
     const title = shoppingTaskTitle(row);
     const content = "Larder shopping list";
 

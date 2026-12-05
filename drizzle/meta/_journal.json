@@ -64,6 +64,20 @@
       "when": 1795280173832,
       "tag": "0008_jittery_lily_hollister",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796410171761,
+      "tag": "0009_condemned_natasha_romanoff",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796496852936,
+      "tag": "0010_fat_shinobi_shaw",
+      "breakpoints": true
     }
   ]
 }

@@ -1,13 +1,16 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { CookList } from "@/components/cook-list";
 import { WeekBoard } from "@/components/week-board";
-import { addDays } from "@/domain/dates";
+import { addDays, todayIso } from "@/domain/dates";
 import { auth } from "@/lib/auth/server";
 import {
   currentWeek,
   derivePlannedCooks,
+  listIngredientOptions,
   listLeftovers,
   listRecipeOptions,
+  listSwapLines,
   loadWeek,
   summarizePlan,
   weekDays,
@@ -22,9 +25,18 @@ const WEEK_LABEL = new Intl.DateTimeFormat("en-GB", {
   timeZone: "UTC",
 });
 
-export default async function WeekPage({ params }: { params: Promise<{ week: string }> }) {
-  const { week } = await params;
+export default async function WeekPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ week: string }>;
+  searchParams: Promise<{ view?: string | string[] }>;
+}) {
+  const [{ week }, query] = await Promise.all([params, searchParams]);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(week)) redirect(`/plan/${currentWeek()}`);
+
+  const view = query.view === "cooks" ? "cooks" : "board";
+  const viewSuffix = view === "cooks" ? "?view=cooks" : "";
 
   const { data: session } = await auth.getSession();
   if (!session?.user) redirect("/auth/sign-in");
@@ -35,17 +47,19 @@ export default async function WeekPage({ params }: { params: Promise<{ week: str
     name: session.user.name,
   });
 
-  const [view, recipes, leftovers] = await Promise.all([
+  const [plan, recipes, leftovers, swapLines, swapIngredients] = await Promise.all([
     loadWeek(user.id, week),
     listRecipeOptions(user.id),
-    listLeftovers(user.id),
+    listLeftovers(user.id, { includeReserved: view === "cooks" }),
+    listSwapLines(user.id),
+    listIngredientOptions(user.id),
   ]);
 
   const days = weekDays(week);
   const first = days[0];
   const last = days[6];
-  const plannedCooks = derivePlannedCooks(view.entries);
-  const summary = summarizePlan(view.entries);
+  const plannedCooks = derivePlannedCooks(plan.entries);
+  const summary = summarizePlan(plan.entries);
 
   return (
     <main className="mx-auto max-w-3xl px-5 pt-8 pb-28 sm:px-6">
@@ -60,13 +74,13 @@ export default async function WeekPage({ params }: { params: Promise<{ week: str
         </div>
         <div className="flex gap-2 text-sm">
           <Link
-            href={`/plan/${addDays(week, -7)}`}
+            href={`/plan/${addDays(week, -7)}${viewSuffix}`}
             className="rounded-lg border border-neutral-300 px-2.5 py-1 dark:border-neutral-700"
           >
             ←
           </Link>
           <Link
-            href={`/plan/${addDays(week, 7)}`}
+            href={`/plan/${addDays(week, 7)}${viewSuffix}`}
             className="rounded-lg border border-neutral-300 px-2.5 py-1 dark:border-neutral-700"
           >
             →
@@ -74,16 +88,48 @@ export default async function WeekPage({ params }: { params: Promise<{ week: str
         </div>
       </header>
 
-      <WeekBoard
-        week={week}
-        days={days}
-        status={view.status}
-        entries={view.entries}
-        recipes={recipes}
-        leftovers={leftovers}
-        plannedCooks={plannedCooks}
-        summary={summary}
-      />
+      <div className="mb-5 grid grid-cols-2 gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-900">
+        <Link
+          href={`/plan/${week}`}
+          aria-current={view === "board" ? "page" : undefined}
+          className={`rounded-md px-3 py-1.5 text-center text-sm ${
+            view === "board"
+              ? "bg-white font-medium shadow-sm dark:bg-neutral-800"
+              : "text-neutral-500"
+          }`}
+        >
+          Plan board
+        </Link>
+        <Link
+          href={`/plan/${week}?view=cooks`}
+          aria-current={view === "cooks" ? "page" : undefined}
+          className={`rounded-md px-3 py-1.5 text-center text-sm ${
+            view === "cooks"
+              ? "bg-white font-medium shadow-sm dark:bg-neutral-800"
+              : "text-neutral-500"
+          }`}
+        >
+          Cooking list
+        </Link>
+      </div>
+
+      {view === "cooks" ? (
+        <CookList entries={plan.entries} batches={leftovers} today={todayIso()} />
+      ) : (
+        <WeekBoard
+          week={week}
+          days={days}
+          status={plan.status}
+          entries={plan.entries}
+          recipes={recipes}
+          leftovers={leftovers}
+          plannedCooks={plannedCooks}
+          summary={summary}
+          today={todayIso()}
+          swapLines={swapLines}
+          swapIngredients={swapIngredients}
+        />
+      )}
     </main>
   );
 }

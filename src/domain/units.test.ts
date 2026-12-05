@@ -39,6 +39,12 @@ const milk: IngredientUnits = {
   stockUnit: "ml",
   gramsPer: { ml: 1.03 },
 };
+const stockCube: IngredientUnits = {
+  id: "stock-cube",
+  name: "Stock cube",
+  stockUnit: "each",
+  gramsPer: { each: 500, ml: 1 },
+};
 
 describe("base units", () => {
   it("normalises mass to grams, volume to millilitres, count to itself", () => {
@@ -57,6 +63,11 @@ describe("toBase", () => {
   it("converts inside the volume family without hints", () => {
     expect(toBase(2, "tbsp", milk)).toBe(30);
     expect(toBase(0.5, "l", milk)).toBe(500);
+  });
+
+  it("turns 500 ml of stock into one cube", () => {
+    expect(toBase(500, "ml", stockCube)).toBe(1);
+    expect(toBase(1, "each", stockCube)).toBe(1);
   });
 
   it("keeps a count unit as its own base", () => {

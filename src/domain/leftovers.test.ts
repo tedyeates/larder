@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { consumePortions, DEFAULT_LEFTOVER_DAYS, leftoverUseBy, splitPortions } from "./leftovers";
+import {
+  consumePortions,
+  DEFAULT_LEFTOVER_DAYS,
+  leftoverStatusForPortions,
+  leftoverUseBy,
+  splitPortions,
+} from "./leftovers";
 
 describe("splitPortions", () => {
   it("turns uneaten portions into leftovers", () => {
@@ -35,6 +41,18 @@ describe("leftoverUseBy", () => {
 
   it("accepts a custom window", () => {
     expect(leftoverUseBy("2026-11-15", 5)).toBe("2026-11-20");
+  });
+});
+
+describe("leftoverStatusForPortions", () => {
+  it("keeps a batch with portions available", () => {
+    expect(leftoverStatusForPortions(2)).toBe("available");
+    expect(leftoverStatusForPortions(0.5)).toBe("available");
+  });
+
+  it("marks an empty batch as eaten", () => {
+    expect(leftoverStatusForPortions(0)).toBe("eaten");
+    expect(leftoverStatusForPortions(-1)).toBe("eaten");
   });
 });
 

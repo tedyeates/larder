@@ -6,7 +6,14 @@
  * and excluded from arithmetic. Nothing here guesses a unit or a weight.
  */
 
-import { ConversionError, type IngredientUnits, roundAmount, toBase, type UnitCode } from "./units";
+import {
+  ConversionError,
+  convertBetweenIngredients,
+  type IngredientUnits,
+  roundAmount,
+  toBase,
+  type UnitCode,
+} from "./units";
 
 export interface RecipeLine {
   readonly ingredientId: string | null;
@@ -45,10 +52,14 @@ function mergeRequirements(
   target.set(ingredientId, roundAmount((target.get(ingredientId) ?? 0) + amount));
 }
 
+/** Original ingredient id → the ingredient this meal uses instead. */
+export type SubstitutionMap = ReadonlyMap<string, string>;
+
 export function scaleRecipe(
   lines: readonly RecipeLine[],
   servings: { readonly portions: number; readonly recipeServings: number },
   ingredients: ReadonlyMap<string, IngredientUnits>,
+  substitutions: SubstitutionMap = new Map(),
 ): ScaledRecipe {
   if (servings.recipeServings <= 0) {
     throw new Error("Recipe servings must be greater than zero");
@@ -93,9 +104,27 @@ export function scaleRecipe(
     }
 
     try {
-      const amount = toBase(line.quantity * factor, line.unit, ingredient);
+      let amount = toBase(line.quantity * factor, line.unit, ingredient);
+      let target = ingredient;
+
+      const substituteId = substitutions.get(ingredient.id);
+      if (substituteId !== undefined) {
+        const substitute = ingredients.get(substituteId);
+        if (substitute === undefined) {
+          unresolved.push({
+            lineIndex,
+            reason: "unmatched",
+            optional: line.optional ?? false,
+            detail: `"${label}" points at a substitute ingredient that no longer exists.`,
+          });
+          return;
+        }
+        amount = convertBetweenIngredients(amount, ingredient, substitute);
+        target = substitute;
+      }
+
       if (amount <= 0) return;
-      mergeRequirements(totals, ingredient.id, amount);
+      mergeRequirements(totals, target.id, amount);
     } catch (error) {
       const detail =
         error instanceof ConversionError
@@ -125,6 +154,8 @@ export interface PlannedMeal {
   readonly recipeId: string;
   /** Portions this slot intends to make. */
   readonly portions: number;
+  /** Per-meal ingredient swaps, original id → substitute id. */
+  readonly substitutions?: SubstitutionMap;
 }
 
 export interface PlanRequirements {
@@ -149,6 +180,7 @@ export function planRequirements(
       recipe.lines,
       { portions: meal.portions, recipeServings: recipe.servings },
       ingredients,
+      meal.substitutions,
     );
     for (const requirement of scaled.requirements) {
       mergeRequirements(totals, requirement.ingredientId, requirement.amount);

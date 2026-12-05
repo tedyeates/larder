@@ -223,7 +223,8 @@ export function RecipeForm({
       <label className="block space-y-1 text-sm">
         <span className="font-medium">Steps</span>
         <span className="block text-xs text-neutral-500">
-          One step per line. Markdown is supported — **bold**, lists, links.
+          One step per line. Markdown is supported — **bold**, lists, links. Durations like “bake 20
+          minutes” or “simmer 1 hr 30” become one-tap timers in cook mode.
         </span>
         <textarea
           rows={6}

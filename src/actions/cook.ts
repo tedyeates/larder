@@ -10,6 +10,7 @@ import {
   leftovers,
   mealPlanEntries,
   mealPlans,
+  planSubstitutions,
   recipeIngredients,
   recipes,
   stockEntries,
@@ -95,11 +96,20 @@ export async function cookEntry(input: unknown): Promise<CookResult> {
     .limit(1);
   if (!recipe) return { error: "That recipe is gone." };
 
-  const [lines, catalogue, lots] = await Promise.all([
+  const [lines, catalogue, lots, swaps] = await Promise.all([
     db.select().from(recipeIngredients).where(eq(recipeIngredients.recipeId, recipe.id)),
     db.select().from(ingredients).where(eq(ingredients.userId, user.id)),
     db.select().from(stockEntries).where(eq(stockEntries.userId, user.id)),
+    db
+      .select({
+        ingredientId: planSubstitutions.ingredientId,
+        substituteId: planSubstitutions.substituteId,
+      })
+      .from(planSubstitutions)
+      .where(eq(planSubstitutions.planEntryId, entry.id)),
   ]);
+
+  const substitutionMap = new Map(swaps.map((swap) => [swap.ingredientId, swap.substituteId]));
 
   const ingredientMap = new Map(
     catalogue.map((item) => [
@@ -125,6 +135,7 @@ export async function cookEntry(input: unknown): Promise<CookResult> {
     recipeLines,
     { portions: entry.portions, recipeServings: recipe.servings },
     ingredientMap,
+    substitutionMap,
   );
 
   const byIngredient = new Map<string, StockEntry[]>();

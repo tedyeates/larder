@@ -1,9 +1,11 @@
 import { asc, eq } from "drizzle-orm";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { RecipeList } from "@/components/recipe-list";
 import { getDb } from "@/db";
 import { recipes } from "@/db/schema";
 import { auth } from "@/lib/auth/server";
+import { defaultAddTarget } from "@/lib/plan";
 import { getOrCreateAppUser } from "@/lib/users";
 
 export const dynamic = "force-dynamic";
@@ -18,11 +20,14 @@ export default async function RecipesPage() {
     name: session.user.name,
   });
 
-  const rows = await getDb()
-    .select({ id: recipes.id, title: recipes.title, servings: recipes.servings })
-    .from(recipes)
-    .where(eq(recipes.userId, user.id))
-    .orderBy(asc(recipes.title));
+  const [rows, target] = await Promise.all([
+    getDb()
+      .select({ id: recipes.id, title: recipes.title, servings: recipes.servings })
+      .from(recipes)
+      .where(eq(recipes.userId, user.id))
+      .orderBy(asc(recipes.title)),
+    defaultAddTarget(user.id),
+  ]);
 
   return (
     <main className="mx-auto max-w-3xl px-5 pt-8 pb-28 sm:px-6">
@@ -44,19 +49,7 @@ export default async function RecipesPage() {
           No recipes yet. Add one and it becomes available to the week plan.
         </p>
       ) : (
-        <ul className="divide-y divide-neutral-200 overflow-hidden rounded-xl border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
-          {rows.map((recipe) => (
-            <li key={recipe.id}>
-              <Link
-                href={`/recipes/${recipe.id}`}
-                className="flex items-center justify-between px-4 py-3 hover:bg-neutral-50 dark:hover:bg-neutral-900"
-              >
-                <span className="text-sm font-medium">{recipe.title}</span>
-                <span className="text-xs text-neutral-500">{recipe.servings} servings</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
+        <RecipeList recipes={rows} target={target} />
       )}
     </main>
   );

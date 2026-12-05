@@ -122,6 +122,10 @@ export const ingredients = pgTable(
     stockUnit: text("stock_unit").notNull(),
     /** Grams per unit, for crossing families: { "each": 150, "cup": 120 }. */
     gramsPer: jsonb("grams_per").$type<Record<string, number>>(),
+    /** The pack you normally buy, e.g. 500 for a 500 g bag. Null = no rounding. */
+    defaultBuySize: numeric("default_buy_size", { precision: 14, scale: 6, mode: "number" }),
+    /** Unit for default_buy_size; null means the stock unit. */
+    defaultBuyUnit: text("default_buy_unit"),
     shelfLifeDays: integer("shelf_life_days"),
     /** Optional low-stock floor, in the stock unit. */
     minStock: numeric("min_stock", { precision: 14, scale: 6, mode: "number" }),
@@ -258,6 +262,34 @@ export const mealPlanEntries = pgTable(
   ],
 );
 
+/**
+ * Per-plan ingredient swaps. The recipe keeps its canonical line; only this
+ * meal cooks (and shops) with the substitute. The amount is converted from the
+ * original ingredient at planning time, and refuses when no conversion exists.
+ */
+export const planSubstitutions = pgTable(
+  "plan_substitutions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    planEntryId: uuid("plan_entry_id")
+      .notNull()
+      .references(() => mealPlanEntries.id, { onDelete: "cascade" }),
+    ingredientId: uuid("ingredient_id")
+      .notNull()
+      .references(() => ingredients.id, { onDelete: "cascade" }),
+    substituteId: uuid("substitute_id")
+      .notNull()
+      .references(() => ingredients.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("plan_substitutions_entry_ingredient_idx").on(
+      table.planEntryId,
+      table.ingredientId,
+    ),
+  ],
+);
+
 export const stockEntries = pgTable(
   "stock_entries",
   {
@@ -313,6 +345,11 @@ export const shoppingItems = pgTable(
     quantity: numeric("quantity", { precision: 14, scale: 6, mode: "number" }),
     unit: text("unit"),
     note: text("note"),
+    /**
+     * The day you intend to buy it. Before this date the item waits in the
+     * Scheduled group: it cannot be ticked and is not pushed to TickTick.
+     */
+    buyOn: date("buy_on", { mode: "string" }),
     /**
      * The human has adjusted this amount (a pack of 3 nests, say). Refreshing
      * the list leaves it alone instead of recalculating the shortfall over it.

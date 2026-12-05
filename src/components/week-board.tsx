@@ -1,6 +1,6 @@
 "use client";
 
-import { Flame, Trash2, Utensils } from "lucide-react";
+import { ArrowLeftRight, Flame, Trash2, Utensils } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
@@ -15,14 +15,18 @@ import {
   removePlanEntry,
 } from "@/actions/plan";
 import { generateShoppingList } from "@/actions/shop";
+import { daysBetween } from "@/domain/dates";
 import type {
+  IngredientOption,
   LeftoverOption,
   PlanEntryView,
   PlannedCook,
   PlanSummary,
   RecipeOption,
   Slot,
+  SwapLine,
 } from "@/lib/plan";
+import { SwapSheet } from "./swap-sheet";
 import { type SwipeAction, SwipeActions } from "./swipe-actions";
 
 const DAY_LABEL = new Intl.DateTimeFormat("en-GB", {
@@ -45,6 +49,9 @@ export function WeekBoard({
   leftovers,
   plannedCooks,
   summary,
+  today,
+  swapLines,
+  swapIngredients,
 }: {
   week: string;
   days: readonly string[];
@@ -54,6 +61,9 @@ export function WeekBoard({
   leftovers: readonly LeftoverOption[];
   plannedCooks: readonly PlannedCook[];
   summary: PlanSummary;
+  today: string;
+  swapLines: readonly SwapLine[];
+  swapIngredients: readonly IngredientOption[];
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -63,6 +73,7 @@ export function WeekBoard({
   const [recipeId, setRecipeId] = useState(recipes[0]?.id ?? "");
   const [leftoverChoice, setLeftoverChoice] = useState("");
   const [portions, setPortions] = useState("2");
+  const [swappingId, setSwappingId] = useState<string | null>(null);
 
   function servingsFor(id: string): number {
     return recipes.find((recipe) => recipe.id === id)?.servings ?? 2;
@@ -209,6 +220,15 @@ export function WeekBoard({
       });
     }
 
+    if (entry.status === "planned" && entry.kind === "recipe" && entry.recipeId !== null) {
+      actions.push({
+        key: "swap",
+        label: "Swap",
+        icon: <ArrowLeftRight size={15} />,
+        onClick: () => setSwappingId(entry.id),
+      });
+    }
+
     actions.push({
       key: "remove",
       label: "Remove",
@@ -241,6 +261,22 @@ export function WeekBoard({
               </span>
             )}
           </div>
+
+          {entry.substitutions.length > 0 && (
+            <span className="block text-xs text-neutral-500">
+              {entry.substitutions
+                .map((substitution) => {
+                  const original =
+                    swapLines.find(
+                      (line) =>
+                        line.recipeId === entry.recipeId &&
+                        line.ingredientId === substitution.ingredientId,
+                    )?.ingredientName ?? "ingredient";
+                  return `${original} → ${substitution.substituteName}`;
+                })
+                .join(" · ")}
+            </span>
+          )}
 
           {entry.status === "planned" && entry.kind === "leftover" && entry.leftoverId === null && (
             <span className="block text-xs text-neutral-500">waiting for the cook</span>
@@ -315,25 +351,34 @@ export function WeekBoard({
             Leftovers in the fridge
           </h2>
           <ul className="mt-2 divide-y divide-neutral-200 dark:divide-neutral-800">
-            {leftovers.map((batch) => (
-              <li key={batch.id} className="flex items-center justify-between gap-3 py-2">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">{batch.label}</p>
-                  <p className="text-xs text-neutral-500">
-                    {batch.portions} portion(s)
-                    {batch.bestBefore === null ? "" : ` · use by ${batch.bestBefore}`}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => discardBatch(batch.id)}
-                  disabled={pending}
-                  className="shrink-0 rounded-md border border-neutral-300 px-2.5 py-1 text-xs text-neutral-500 disabled:opacity-50 dark:border-neutral-700"
-                >
-                  Discard
-                </button>
-              </li>
-            ))}
+            {leftovers.map((batch) => {
+              const expired = batch.bestBefore !== null && daysBetween(today, batch.bestBefore) < 0;
+              return (
+                <li key={batch.id} className="flex items-center justify-between gap-3 py-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium">{batch.label}</p>
+                    <p
+                      className={`text-xs ${
+                        expired ? "text-amber-600 dark:text-amber-400" : "text-neutral-500"
+                      }`}
+                    >
+                      {batch.portions} portion(s)
+                      {batch.bestBefore === null
+                        ? ""
+                        : ` · ${expired ? "expired" : "use by"} ${batch.bestBefore}`}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => discardBatch(batch.id)}
+                    disabled={pending}
+                    className="shrink-0 rounded-md border border-neutral-300 px-2.5 py-1 text-xs text-neutral-500 disabled:opacity-50 dark:border-neutral-700"
+                  >
+                    Discard
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}
@@ -390,6 +435,18 @@ export function WeekBoard({
           </section>
         ))}
       </div>
+
+      {entries
+        .filter((entry) => entry.id === swappingId)
+        .map((entry) => (
+          <SwapSheet
+            key={entry.id}
+            entry={entry}
+            lines={swapLines}
+            ingredients={swapIngredients}
+            onClose={() => setSwappingId(null)}
+          />
+        ))}
 
       {adding !== null && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center sm:p-6">

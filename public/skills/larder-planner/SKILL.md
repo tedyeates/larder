@@ -22,6 +22,12 @@ action to the human.
 6. **Read the notes.** A recipe may carry `ai_notes` — constraints such as "serve
    with a salad". They are part of the plan, not decoration. A day and slot may
    hold more than one dish, so add the side as a second entry for the same meal.
+7. **Swaps are per meal.** A plan entry may carry `substitutions` (original
+   ingredient id → substitute id). `get_week_plan` returns them. Apply the swap
+   when reasoning about a meal; do not edit the recipe to express a one-off.
+8. **Cooking is not the same as the calendar.** The human often cooks on a
+   different day than planned, using the Plan tab's **Cooking list**. Do not
+   "fix" the plan or move meals because something was cooked late.
 
 ## Workflow
 

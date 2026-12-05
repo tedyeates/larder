@@ -38,6 +38,75 @@ export interface DeleteRecipeResult {
   readonly deleted?: boolean;
 }
 
+const suggestionInput = z.object({
+  recipeId: z.uuid(),
+  title: z.string().trim().min(1).max(120).optional(),
+  servings: z.coerce.number().int().min(1).max(24).optional(),
+  steps: z.array(z.string().trim().min(1).max(8000)).max(60).optional(),
+  aiNotes: z.string().max(4000).nullable().optional(),
+});
+
+export interface ApplySuggestionResult {
+  readonly error?: string;
+  readonly message?: string;
+}
+
+/**
+ * Apply a cook-mode assistant's proposed edit. Only the recipe header and method
+ * are writable here: ingredient lines stay behind the catalogue/unit checks in
+ * the recipe form, so a chat cannot quietly change what the ledger deducts.
+ */
+export async function applyRecipeSuggestion(raw: unknown): Promise<ApplySuggestionResult> {
+  const parsed = suggestionInput.safeParse(raw);
+  if (!parsed.success) return { error: "That suggested change doesn't look right." };
+
+  if (
+    parsed.data.title === undefined &&
+    parsed.data.servings === undefined &&
+    parsed.data.steps === undefined &&
+    parsed.data.aiNotes === undefined
+  ) {
+    return { error: "There is nothing to apply." };
+  }
+
+  const { data: session } = await auth.getSession();
+  if (!session?.user) return { error: "You are signed out." };
+
+  const user = await getOrCreateAppUser({
+    id: session.user.id,
+    email: session.user.email,
+    name: session.user.name,
+  });
+  const db = getDb();
+
+  const [recipe] = await db
+    .select({ id: recipes.id })
+    .from(recipes)
+    .where(and(eq(recipes.id, parsed.data.recipeId), eq(recipes.userId, user.id)))
+    .limit(1);
+  if (!recipe) return { error: "That recipe isn't yours." };
+
+  await db
+    .update(recipes)
+    .set({
+      ...(parsed.data.title === undefined ? {} : { title: parsed.data.title }),
+      ...(parsed.data.servings === undefined ? {} : { servings: parsed.data.servings }),
+      ...(parsed.data.steps === undefined
+        ? {}
+        : { steps: parsed.data.steps.map((text) => ({ text })) }),
+      ...(parsed.data.aiNotes === undefined
+        ? {}
+        : { aiNotes: parsed.data.aiNotes?.trim() || null }),
+    })
+    .where(eq(recipes.id, recipe.id));
+
+  revalidatePath("/recipes");
+  revalidatePath(`/recipes/${recipe.id}`);
+  revalidatePath("/plan");
+
+  return { message: "Recipe updated." };
+}
+
 /**
  * Delete a recipe. Current plan entries that reference it are removed; cook
  * history is kept by detaching the foreign key (the title is stored on the cook

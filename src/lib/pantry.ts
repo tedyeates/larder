@@ -22,6 +22,10 @@ export interface PantryRow {
   readonly stockUnit: UnitCode;
   /** Gram weights for units a recipe might use, e.g. `{ cup: 120 }`. */
   readonly gramsPer?: Partial<Record<UnitCode, number>>;
+  /** The pack normally bought, e.g. 500 for a 500 g bag. */
+  readonly defaultBuySize: number | null;
+  /** Unit for defaultBuySize; null means the stock unit. */
+  readonly defaultBuyUnit: string | null;
   readonly earliestBestBefore: string | null;
   readonly useBy: string | null;
   readonly daysUntilExpiry: number | null;
@@ -57,6 +61,8 @@ export async function getPantryRows(
         categorySortOrder: categories.sortOrder,
         stockUnit: ingredients.stockUnit,
         gramsPer: ingredients.gramsPer,
+        defaultBuySize: ingredients.defaultBuySize,
+        defaultBuyUnit: ingredients.defaultBuyUnit,
         minStock: ingredients.minStock,
       })
       .from(ingredients)
@@ -118,6 +124,8 @@ export async function getPantryRows(
       }),
       stockUnit: item.stockUnit as UnitCode,
       gramsPer: (item.gramsPer as Partial<Record<UnitCode, number>> | null) ?? undefined,
+      defaultBuySize: item.defaultBuySize,
+      defaultBuyUnit: item.defaultBuyUnit,
       earliestBestBefore: status.earliestBestBefore,
       useBy,
       daysUntilExpiry: status.daysUntilExpiry,
