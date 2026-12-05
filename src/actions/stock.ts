@@ -6,8 +6,8 @@ import { z } from "zod";
 import { getDb } from "@/db";
 import { ingredients, stockEntries } from "@/db/schema";
 import { addDays, todayIso } from "@/domain/dates";
-import { planDeduction, type StockEntry } from "@/domain/ledger";
-import { assertUnitCode, formatQuantity, toBase, type UnitCode } from "@/domain/units";
+import { balance, planDeduction, type StockEntry } from "@/domain/ledger";
+import { assertUnitCode, baseUnitFor, formatQuantity, toBase, type UnitCode } from "@/domain/units";
 import { auth } from "@/lib/auth/server";
 import { getOrCreateAppUser } from "@/lib/users";
 
@@ -140,4 +140,77 @@ export async function adjustStock(formData: FormData): Promise<AdjustResult> {
     };
   }
   return { message: `Removed ${formatQuantity(deduction.deducted, units)} of ${ingredient.name}.` };
+}
+
+/**
+ * Empty an ingredient in one action. This is an ordinary FEFO consumption of
+ * everything on hand, recorded as an adjustment with a note, so the ledger
+ * still explains where the stock went.
+ */
+export async function clearStock(ingredientId: string): Promise<AdjustResult> {
+  const parsed = z.uuid().safeParse(ingredientId);
+  if (!parsed.success) return { error: "That ingredient doesn't look right." };
+
+  const { data: session } = await auth.getSession();
+  if (!session?.user) return { error: "You are signed out." };
+
+  const appUser = await getOrCreateAppUser({
+    id: session.user.id,
+    email: session.user.email,
+    name: session.user.name,
+  });
+  const db = getDb();
+
+  const [ingredient] = await db
+    .select()
+    .from(ingredients)
+    .where(and(eq(ingredients.id, parsed.data), eq(ingredients.userId, appUser.id)))
+    .limit(1);
+  if (!ingredient) return { error: "That ingredient isn't in your catalogue." };
+
+  const units = {
+    id: ingredient.id,
+    name: ingredient.name,
+    stockUnit: ingredient.stockUnit as UnitCode,
+    gramsPer: ingredient.gramsPer ?? undefined,
+  };
+
+  const lots = await db
+    .select()
+    .from(stockEntries)
+    .where(and(eq(stockEntries.userId, appUser.id), eq(stockEntries.ingredientId, ingredient.id)));
+
+  const entries: StockEntry[] = lots.map((lot) => ({
+    id: lot.id,
+    ingredientId: lot.ingredientId,
+    quantity: lot.quantity,
+    acquiredAt: lot.acquiredAt,
+    bestBefore: lot.bestBefore,
+    reason: lot.reason,
+  }));
+
+  const onHand = balance(entries);
+  if (onHand <= 0) return { message: `${ingredient.name} is already empty.` };
+
+  const deduction = planDeduction(entries, onHand);
+  const today = todayIso();
+  const base = baseUnitFor(units.stockUnit);
+
+  await db.transaction(async (tx) => {
+    for (const consumption of deduction.consumptions) {
+      await tx.insert(stockEntries).values({
+        userId: appUser.id,
+        ingredientId: ingredient.id,
+        quantity: -consumption.amount,
+        unitAsEntered: base,
+        quantityAsEntered: -consumption.amount,
+        reason: "adjust",
+        acquiredAt: today,
+        note: "Cleared from pantry",
+      });
+    }
+  });
+
+  revalidatePath("/pantry");
+  return { message: `Cleared ${formatQuantity(deduction.deducted, units)} of ${ingredient.name}.` };
 }

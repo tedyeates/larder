@@ -1,7 +1,9 @@
 "use client";
 
-import { Cog, Pencil } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Cog, Eraser, Pencil } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useMemo, useState, useTransition } from "react";
+import { clearStock } from "@/actions/stock";
 import type { IngredientOption } from "@/lib/catalogue";
 import type { PantryRow } from "@/lib/pantry";
 import { AddStockSheet } from "./add-stock-sheet";
@@ -37,11 +39,23 @@ export function PantryTable({
   rows: readonly PantryRow[];
   ingredients: readonly IngredientOption[];
 }) {
+  const router = useRouter();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("in-stock");
   const [selected, setSelected] = useState<PantryRow | null>(null);
   const [editing, setEditing] = useState<PantryRow | null>(null);
   const [adding, setAdding] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [, startClearing] = useTransition();
+
+  function clear(row: PantryRow) {
+    if (!window.confirm(`Clear all ${row.name} from the pantry?`)) return;
+    startClearing(async () => {
+      const result = await clearStock(row.id);
+      setMessage(result.error ?? result.message ?? null);
+      router.refresh();
+    });
+  }
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -132,6 +146,10 @@ export function PantryTable({
         </span>
       </p>
 
+      {message !== null && (
+        <p className="rounded-lg bg-neutral-100 px-3 py-2 text-sm dark:bg-neutral-900">{message}</p>
+      )}
+
       {groups.length === 0 ? (
         <div className="rounded-xl border border-dashed border-neutral-300 px-6 py-10 text-center dark:border-neutral-700">
           <p className="text-sm text-neutral-500">
@@ -185,6 +203,16 @@ export function PantryTable({
                           icon: <Cog size={15} />,
                           onClick: () => setEditing(row),
                         },
+                        ...(row.onHand > 0
+                          ? [
+                              {
+                                key: "clear",
+                                label: "Clear",
+                                icon: <Eraser size={15} />,
+                                onClick: () => clear(row),
+                              },
+                            ]
+                          : []),
                       ]}
                     >
                       <div className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
