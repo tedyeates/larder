@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { packNote, roundUpToPacks } from "./packs";
+import { buyPackFor, packNote, roundUpToPacks } from "./packs";
 
 describe("roundUpToPacks", () => {
   it("rounds a shortfall up to whole packs", () => {
@@ -13,6 +13,43 @@ describe("roundUpToPacks", () => {
     expect(roundUpToPacks(0, 500)).toBe(0);
     expect(roundUpToPacks(-10, 500)).toBe(0);
     expect(roundUpToPacks(500, 0)).toBe(0);
+  });
+});
+
+describe("buyPackFor", () => {
+  it("converts a pack into the stock unit", () => {
+    const pack = buyPackFor({
+      id: "carrot",
+      name: "Carrot",
+      stockUnit: "g",
+      defaultBuySize: 500,
+      defaultBuyUnit: "g",
+    });
+    expect(pack).toEqual({ baseSize: 500, size: 500, unit: "g" });
+  });
+
+  it("converts a pack measured in another family", () => {
+    const pack = buyPackFor({
+      id: "onion",
+      name: "Onion",
+      stockUnit: "each",
+      gramsPer: { each: 150, kg: 1_000 },
+      defaultBuySize: 1.5,
+      defaultBuyUnit: "kg",
+    });
+    expect(pack?.baseSize).toBe(10);
+  });
+
+  it("returns null without a usable buy size", () => {
+    expect(
+      buyPackFor({
+        id: "rice",
+        name: "Rice",
+        stockUnit: "g",
+        defaultBuySize: null,
+        defaultBuyUnit: null,
+      }),
+    ).toBeNull();
   });
 });
 
