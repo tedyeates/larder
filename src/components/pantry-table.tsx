@@ -231,7 +231,6 @@ export function PantryTable({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:flex-nowrap sm:gap-3">
-                          <PantryStepper row={row} />
                           <span className="text-sm tabular-nums">{row.display}</span>
                           <span
                             className={`rounded-full px-2 py-0.5 text-xs font-medium ${chipClass(row)}`}
@@ -243,6 +242,7 @@ export function PantryTable({
                               low
                             </span>
                           )}
+                          <PantryStepper row={row} />
                         </div>
                       </div>
                     </SwipeActions>
