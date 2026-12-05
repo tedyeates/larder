@@ -145,6 +145,7 @@ actually cooked survives.
 | `cook_event` | user_id, recipe_id, plan_entry_id (nullable), servings_cooked, eaten_now, cooked_at, shortfall_count |
 | `leftover` | user_id, cook_event_id, recipe_id, servings, stored_at, best_before (default +3 days), status (`available`\|`reserved`\|`eaten`\|`discarded`), plan_entry_id (null when available) |
 | `plan_substitution` | plan_entry_id, ingredient_id (the recipe's line), substitute_id; unique per entry+ingredient |
+| `equipment` | user_id, name, quantity, notes; non-food kit, never in the stock ledger |
 
 **Portions are the unit of a meal.** A recipe yields `recipe.servings` portions; a plan entry says
 how many portions to make. Cooking 4 and eating 1 creates 3 leftover portions, which are
@@ -167,6 +168,8 @@ first-class records you can slot into any later breakfast, lunch or dinner.
 - The **Cooking list** is an alternative view of a week: only dishes to cook, marked cooked when they
   happen, with a portions-left stepper over the resulting batch. It deliberately ignores the planned
   day, because cooking often slips.
+- **Equipment** (tins, trays, tools) is a separate pantry list with quantities and notes. It is never
+  part of the stock ledger and cooking never deducts it; agents can read it before proposing a recipe.
 
 Plans are **drafts until activated**. An agent can create a draft; only the user activates, edits or
 marks meals cooked.

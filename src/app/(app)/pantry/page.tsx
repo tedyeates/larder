@@ -1,7 +1,9 @@
 import { redirect } from "next/navigation";
+import { EquipmentSection } from "@/components/equipment-section";
 import { PantryTable } from "@/components/pantry-table";
 import { auth } from "@/lib/auth/server";
 import { listIngredientOptions } from "@/lib/catalogue";
+import { listEquipment } from "@/lib/equipment";
 import { getPantryRows } from "@/lib/pantry";
 import { getOrCreateAppUser } from "@/lib/users";
 import { SignOutButton } from "./sign-out-button";
@@ -19,9 +21,10 @@ export default async function PantryPage() {
     name: session.user.name,
   });
 
-  const [rows, ingredients] = await Promise.all([
+  const [rows, ingredients, equipment] = await Promise.all([
     getPantryRows(appUser.id),
     listIngredientOptions(appUser.id),
+    listEquipment(appUser.id),
   ]);
 
   return (
@@ -43,6 +46,7 @@ export default async function PantryPage() {
       </header>
 
       <PantryTable rows={rows} ingredients={ingredients} />
+      <EquipmentSection items={equipment} />
     </main>
   );
 }

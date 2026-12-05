@@ -368,6 +368,25 @@ export const shoppingItems = pgTable(
   (table) => [index("shopping_items_list_idx").on(table.listId, table.status)],
 );
 
+/**
+ * Non-food kit. Equipment has no ledger and is never deducted by cooking; it
+ * exists so a plan can ask "do I have a 20 cm tin?" before it is proposed.
+ */
+export const equipment = pgTable(
+  "equipment",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    quantity: integer("quantity").notNull().default(1),
+    notes: text("notes"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("equipment_user_idx").on(table.userId, table.name)],
+);
+
 export const auditLog = pgTable(
   "audit_log",
   {

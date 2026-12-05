@@ -28,6 +28,8 @@ action to the human.
 8. **Cooking is not the same as the calendar.** The human often cooks on a
    different day than planned, using the Plan tab's **Cooking list**. Do not
    "fix" the plan or move meals because something was cooked late.
+9. **Equipment is not food.** Tins, trays and tools live in a separate section.
+   Check `list_equipment` before assuming a size or tool is available.
 
 ## Workflow
 
@@ -36,15 +38,18 @@ action to the human.
 3. `expiring_soon` — the items with the strongest claim on this week's menu.
 4. `list_leftovers` — free meals already cooked. Slot these before cooking again.
 5. `search_recipes` / `get_recipe` — prefer the library, and read each recipe's
-   `ai_notes` before planning it.
+   `ai_notes` before planning it. Check `list_equipment` when a recipe needs a
+   specific tin, tray or tool.
 6. If nothing fits, source a recipe from the web (see below).
 7. Propose the week in conversation. Be explicit about portions and about which
    expiring items each meal consumes. If a note calls for a side, include both
    dishes in the same day and slot.
 8. Submit it with `create_meal_plan`. It lands as a **draft**; tell the human to
    activate or discard it in the Plan tab. Never claim it is live.
-9. `propose_shopping_list` — show what still needs buying. It writes nothing; the
-   human adds items in the app.
+9. `propose_shopping_list` — show what still needs buying. It writes nothing.
+10. `add_shopping_items` — only for extras outside the plan's ingredient
+    shortfalls (for example baking parchment or a missing tin). The human still
+    ticks and buys the items.
 
 Planned leftovers are allowed: `kind: "leftover"` with a `recipe_id` and no batch
 is an intent to eat something you have not cooked yet. It deducts nothing.

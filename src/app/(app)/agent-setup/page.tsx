@@ -69,6 +69,13 @@ The full setup notes are at ${base}/prompts/agent-setup.md`;
             <code>propose_shopping_list</code> — calculates the shortfall, writes nothing
           </li>
           <li>
+            <code>add_shopping_items</code> — adds extras or free-text items to the open list; you
+            still tick and buy them
+          </li>
+          <li>
+            <code>list_equipment</code> — tins, trays and tools, separate from food stock
+          </li>
+          <li>
             <code>create_meal_plan</code> — writes a <strong>draft</strong> you activate in the Plan
             tab
           </li>
@@ -79,8 +86,9 @@ The full setup notes are at ${base}/prompts/agent-setup.md`;
           </li>
         </ul>
         <p className="text-sm text-neutral-500">
-          Everything else is human-only: cooking, ticking shopping items, adjusting stock. A model
-          can propose and save recipes; only you confirm what left the pantry.
+          Cooking, ticking shopping items and adjusting stock stay human-only. A model can propose
+          and save recipes, and add extras to the shopping list; only you confirm what left the
+          pantry or left the shop.
         </p>
       </section>
 
