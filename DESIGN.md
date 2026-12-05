@@ -7,8 +7,9 @@ The app is a deterministic inventory ledger. AI is optional, external, and plugg
 
 1. **The ledger is the product.** Every quantity change is an explicit, auditable event. No silent
    corrections, no negative stock, no arithmetic guessed by a model.
-2. **AI is a client, not a component.** The web app never calls a model. Any MCP-capable agent
-   (OpenCode, Claude, something local) can be the planner.
+2. **AI is a client, not a component.** The web app calls no model by default; the one exception is
+   the optional cook-side assistant, which is off unless an endpoint is configured. Any MCP-capable
+   agent (OpenCode, Claude, something local) can be the planner.
 3. **Mobile is for execution, desktop is for planning.** The phone shows the list, ticks items, reads
    the pantry, and cooks dinner from a recipe. Deciding and inventing happens elsewhere.
 4. **One visible total, honest dates underneath.** Quantities sum to a single number; acquisition
@@ -143,6 +144,7 @@ actually cooked survives.
 | `meal_plan_entry` | plan_id, day (date), slot (`lunch`\|`dinner`), kind (`recipe`\|`leftover`), recipe_id (null when leftover), leftover_id (null when recipe), servings, status (`planned`\|`cooked`\|`eaten`\|`skipped`), cook_event_id |
 | `cook_event` | user_id, recipe_id, plan_entry_id (nullable), servings_cooked, eaten_now, cooked_at, shortfall_count |
 | `leftover` | user_id, cook_event_id, recipe_id, servings, stored_at, best_before (default +3 days), status (`available`\|`reserved`\|`eaten`\|`discarded`), plan_entry_id (null when available) |
+| `plan_substitution` | plan_entry_id, ingredient_id (the recipe's line), substitute_id; unique per entry+ingredient |
 
 **Portions are the unit of a meal.** A recipe yields `recipe.servings` portions; a plan entry says
 how many portions to make. Cooking 4 and eating 1 creates 3 leftover portions, which are
@@ -157,6 +159,14 @@ first-class records you can slot into any later lunch or dinner.
   Cooking attaches the reservations to the new batch and subtracts them from its availability;
   eating one consumes the reservation, not a second portion. A planned leftover with no batch cannot
   be eaten.
+- A **swap** belongs to one planned entry, not the recipe. `scaleRecipe()` re-points the matched line
+  to the substitute and converts the amount; if the units cannot bridge, the swap is refused. The
+  shopping list and cook deduction both honour it.
+- Discarding a leftover releases any planned meals that pointed at it (they become `skipped`), so a
+  reservation in an old week cannot trap a batch on the plan page.
+- The **Cooking list** is an alternative view of a week: only dishes to cook, marked cooked when they
+  happen, with a portions-left stepper over the resulting batch. It deliberately ignores the planned
+  day, because cooking often slips.
 - Breakfast is deliberately not in the enum yet; adding `breakfast` later is a one-line enum change.
 
 Plans are **drafts until activated**. An agent can create a draft; only the user activates, edits or
@@ -363,6 +373,16 @@ The agent on-boarding mirrors Neon's pattern: `/agent-setup` renders copyable pr
 token), `/prompts/agent-setup.md` is a public machine-readable version, and
 `/skills/larder-planner/SKILL.md` is the planner brief an agent pulls and saves.
 
+### Cook assistant (optional, off by default)
+
+The recipe page carries an **Ask the cook** panel. It is the one deliberate exception to "no AI in
+the app", and it stays disabled unless `LARDER_AI_BASE_URL`, `LARDER_AI_API_KEY` and
+`LARDER_AI_MODEL` are set. Any OpenAI-compatible endpoint works, including Neon AI Gateway. The model
+only proposes a short reply plus an optional header/method change (`title`, `servings`, `steps`,
+`ai_notes`); the cook taps **Apply** and a separate authenticated action writes it. Ingredient lines
+are deliberately not writable from chat, so the ledger still only moves through the catalogue and
+unit checks. Step timers and read-aloud use the browser and work with no model configured.
+
 ### MCP server
 
 `/api/mcp`, Streamable HTTP, bearer-token auth, one token per agent, revocable.
@@ -443,7 +463,8 @@ lines are surfaced for one-tap fixing. AI is the fallback for stubborn sites, no
 
 Multi-user households (schema is ready, no UI), prices and budgets, barcode scanning, nutrition,
 recipe sharing, native apps, breakfast planning, real offline outbox (tick endpoint is idempotent so
-it can be added), AI inside the web app.
+it can be added), and an always-on in-app assistant (the optional cook panel above is off by
+default).
 
 ## 11. Milestones
 

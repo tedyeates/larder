@@ -1,19 +1,27 @@
 import { and, eq } from "drizzle-orm";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { DeleteRecipeButton } from "@/components/delete-recipe-button";
 import { KeepScreenAwake } from "@/components/keep-screen-awake";
+import { PlanRecipeButton } from "@/components/plan-recipe-button";
+import { RecipeAssistant } from "@/components/recipe-assistant";
+import { RecipeCook } from "@/components/recipe-cook";
 import { getDb } from "@/db";
 import { ingredients, recipeIngredients, recipes } from "@/db/schema";
 import { auth } from "@/lib/auth/server";
+import { defaultAddTarget } from "@/lib/plan";
 import { getOrCreateAppUser } from "@/lib/users";
 
 export const dynamic = "force-dynamic";
 
-export default async function RecipePage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
+export default async function RecipePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ cook?: string }>;
+}) {
+  const [{ id }, query] = await Promise.all([params, searchParams]);
   const { data: session } = await auth.getSession();
   if (!session?.user) redirect("/auth/sign-in");
 
@@ -31,18 +39,21 @@ export default async function RecipePage({ params }: { params: Promise<{ id: str
     .limit(1);
   if (!recipe) notFound();
 
-  const lines = await db
-    .select({
-      id: recipeIngredients.id,
-      rawText: recipeIngredients.rawText,
-      quantity: recipeIngredients.quantity,
-      unit: recipeIngredients.unit,
-      ingredientName: ingredients.name,
-    })
-    .from(recipeIngredients)
-    .leftJoin(ingredients, eq(recipeIngredients.ingredientId, ingredients.id))
-    .where(eq(recipeIngredients.recipeId, recipe.id))
-    .orderBy(recipeIngredients.sortOrder);
+  const [lines, target] = await Promise.all([
+    db
+      .select({
+        id: recipeIngredients.id,
+        rawText: recipeIngredients.rawText,
+        quantity: recipeIngredients.quantity,
+        unit: recipeIngredients.unit,
+        ingredientName: ingredients.name,
+      })
+      .from(recipeIngredients)
+      .leftJoin(ingredients, eq(recipeIngredients.ingredientId, ingredients.id))
+      .where(eq(recipeIngredients.recipeId, recipe.id))
+      .orderBy(recipeIngredients.sortOrder),
+    defaultAddTarget(user.id),
+  ]);
 
   const totalMinutes = (recipe.prepMinutes ?? 0) + (recipe.cookMinutes ?? 0);
 
@@ -56,7 +67,12 @@ export default async function RecipePage({ params }: { params: Promise<{ id: str
       <header className="mt-3 mb-6 space-y-2">
         <div className="flex items-start justify-between gap-4">
           <h1 className="text-3xl font-semibold tracking-tight text-balance">{recipe.title}</h1>
-          <div className="flex shrink-0 items-start gap-2">
+          <div className="flex shrink-0 flex-wrap items-start justify-end gap-2">
+            <PlanRecipeButton
+              recipeId={recipe.id}
+              servings={recipe.servings}
+              target={target}
+            />
             <Link
               href={`/recipes/${recipe.id}/edit`}
               className="rounded-lg border border-neutral-300 px-3 py-1.5 text-sm text-neutral-600 dark:border-neutral-700 dark:text-neutral-300"
@@ -102,27 +118,9 @@ export default async function RecipePage({ params }: { params: Promise<{ id: str
         </ul>
       </section>
 
-      <section>
-        <h2 className="mb-2 text-xs font-medium tracking-wide text-neutral-500 uppercase">
-          Method
-        </h2>
-        {recipe.steps.length === 0 ? (
-          <p className="text-sm text-neutral-500">No steps recorded yet.</p>
-        ) : (
-          <ol className="space-y-4">
-            {recipe.steps.map((step, index) => (
-              <li key={step.text} className="flex gap-3">
-                <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-neutral-900 text-xs font-medium text-white dark:bg-white dark:text-neutral-900">
-                  {index + 1}
-                </span>
-                <div className="prose prose-sm max-w-none text-neutral-800 dark:prose-invert dark:text-neutral-200">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{step.text}</ReactMarkdown>
-                </div>
-              </li>
-            ))}
-          </ol>
-        )}
-      </section>
+      <RecipeCook steps={recipe.steps} initialCook={query.cook === "1"} />
+
+      <RecipeAssistant recipeId={recipe.id} title={recipe.title} />
     </main>
   );
 }

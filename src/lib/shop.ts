@@ -14,6 +14,10 @@ export interface ShoppingRow {
   readonly origin: "generated" | "manual";
   readonly ingredientId: string | null;
   readonly quantityLocked: boolean;
+  /** Pack hint, e.g. "2 × 500 g". */
+  readonly note: string | null;
+  /** Day you intend to buy it; future dates wait in Scheduled. */
+  readonly buyOn: string | null;
   readonly ticktickTaskId: string | null;
   readonly ticktickProjectId: string | null;
   readonly ticktickTitle: string | null;
@@ -47,6 +51,9 @@ export async function getShoppingRows(listId: string): Promise<ShoppingRow[]> {
       origin: shoppingItems.origin,
       ingredientId: shoppingItems.ingredientId,
       quantityLocked: shoppingItems.quantityLocked,
+      note: shoppingItems.note,
+      buyOn: shoppingItems.buyOn,
+      tickedAt: shoppingItems.tickedAt,
       ticktickTaskId: shoppingItems.ticktickTaskId,
       ticktickProjectId: shoppingItems.ticktickProjectId,
       ticktickTitle: shoppingItems.ticktickTitle,
@@ -55,15 +62,34 @@ export async function getShoppingRows(listId: string): Promise<ShoppingRow[]> {
     .where(eq(shoppingItems.listId, listId))
     .orderBy(asc(shoppingItems.sortOrder), asc(shoppingItems.label));
 
+  // Bought items leave the screen after a week, but the row stays for history.
+  const boughtCutoff = Date.now() - 7 * 86_400_000;
+
   return rows
-    .filter((row) => row.status !== "removed")
+    .filter((row) => {
+      if (row.status === "removed") return false;
+      if (row.status !== "ticked") return true;
+      return row.tickedAt === null || row.tickedAt.getTime() >= boughtCutoff;
+    })
     .map((row) => {
       const quantity = row.quantity ?? null;
       const unit = row.unit ?? null;
       return {
-        ...row,
+        id: row.id,
+        label: row.label,
+        quantity,
+        unit,
         display:
           quantity === null ? "" : `${Math.round(quantity * 1000) / 1000} ${unit ?? ""}`.trim(),
+        status: row.status,
+        origin: row.origin,
+        ingredientId: row.ingredientId,
+        quantityLocked: row.quantityLocked,
+        note: row.note,
+        buyOn: row.buyOn,
+        ticktickTaskId: row.ticktickTaskId,
+        ticktickProjectId: row.ticktickProjectId,
+        ticktickTitle: row.ticktickTitle,
       };
     });
 }
@@ -94,6 +120,7 @@ export async function completeShoppingItem(
       quantity: shoppingItems.quantity,
       unit: shoppingItems.unit,
       status: shoppingItems.status,
+      buyOn: shoppingItems.buyOn,
     })
     .from(shoppingItems)
     .innerJoin(shoppingLists, eq(shoppingItems.listId, shoppingLists.id))
@@ -102,6 +129,11 @@ export async function completeShoppingItem(
 
   if (!row) return { error: "That item is gone." };
   if (row.status !== "pending") return { message: "Already ticked." };
+
+  const today = todayIso();
+  if (row.buyOn !== null && row.buyOn > today) {
+    return { error: `${row.label} is scheduled for ${row.buyOn}.` };
+  }
 
   if (
     row.ingredientId === null ||
@@ -135,7 +167,6 @@ export async function completeShoppingItem(
     return { error: `${row.label}: ${row.unit} can't be converted.` };
   }
 
-  const today = todayIso();
   const bestBefore = item.shelfLifeDays === null ? null : addDays(today, item.shelfLifeDays);
 
   await db.transaction(async (tx) => {

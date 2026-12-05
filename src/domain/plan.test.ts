@@ -6,6 +6,8 @@ const ingredients = new Map<string, IngredientUnits>([
   ["rice", { id: "rice", name: "Rice", stockUnit: "kg" }],
   ["onion", { id: "onion", name: "Onion", stockUnit: "g", gramsPer: { each: 150 } }],
   ["milk", { id: "milk", name: "Milk", stockUnit: "ml" }],
+  ["veg-oil", { id: "veg-oil", name: "Vegetable oil", stockUnit: "ml" }],
+  ["olive-oil", { id: "olive-oil", name: "Olive oil", stockUnit: "ml" }],
 ]);
 
 const line = (overrides: Partial<RecipeLine>): RecipeLine => ({
@@ -45,6 +47,39 @@ describe("scaleRecipe", () => {
       ingredients,
     );
     expect(result.requirements).toEqual([{ ingredientId: "onion", amount: 300 }]);
+  });
+
+  it("uses a per-meal substitute and converts the amount", () => {
+    const result = scaleRecipe(
+      [line({ ingredientId: "veg-oil", quantity: 1, unit: "tbsp" })],
+      servings(2),
+      ingredients,
+      new Map([["veg-oil", "olive-oil"]]),
+    );
+    expect(result.requirements).toEqual([{ ingredientId: "olive-oil", amount: 15 }]);
+    expect(result.unresolved).toEqual([]);
+  });
+
+  it("reports a swap that cannot be converted", () => {
+    const result = scaleRecipe(
+      [line({ ingredientId: "veg-oil", quantity: 1, unit: "tbsp" })],
+      servings(2),
+      ingredients,
+      new Map([["veg-oil", "rice"]]),
+    );
+    expect(result.requirements).toEqual([]);
+    expect(result.unresolved[0]?.reason).toBe("conversion");
+  });
+
+  it("reports a substitute that no longer exists", () => {
+    const result = scaleRecipe(
+      [line({ ingredientId: "veg-oil", quantity: 1, unit: "tbsp" })],
+      servings(2),
+      ingredients,
+      new Map([["veg-oil", "gone"]]),
+    );
+    expect(result.requirements).toEqual([]);
+    expect(result.unresolved[0]?.reason).toBe("unmatched");
   });
 
   it("reports an unmatched ingredient instead of inventing one", () => {

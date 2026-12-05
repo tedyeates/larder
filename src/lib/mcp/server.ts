@@ -265,6 +265,11 @@ export function buildLarderServer(userId: string): McpServer {
           title: entry.title,
           portions: entry.portions,
           status: entry.status,
+          substitutions: entry.substitutions.map((substitution) => ({
+            ingredient_id: substitution.ingredientId,
+            substitute_id: substitution.substituteId,
+            substitute: substitution.substituteName,
+          })),
           ai_notes: entry.aiNotes ?? null,
         })),
       });
@@ -399,7 +404,16 @@ export function buildLarderServer(userId: string): McpServer {
       const view = await loadWeek(userId, week);
       const meals = view.entries
         .filter((entry) => entry.kind === "recipe" && entry.status === "planned" && entry.recipeId)
-        .map((entry) => ({ recipeId: entry.recipeId as string, portions: entry.portions }));
+        .map((entry) => ({
+          recipeId: entry.recipeId as string,
+          portions: entry.portions,
+          substitutions: new Map(
+            entry.substitutions.map((substitution) => [
+              substitution.ingredientId,
+              substitution.substituteId,
+            ]),
+          ),
+        }));
 
       if (meals.length === 0) return text({ week, items: [] });
 
@@ -503,6 +517,8 @@ export function buildLarderServer(userId: string): McpServer {
           category: categories.name,
           aliases: ingredients.aliases,
           gramsPer: ingredients.gramsPer,
+          defaultBuySize: ingredients.defaultBuySize,
+          defaultBuyUnit: ingredients.defaultBuyUnit,
         })
         .from(ingredients)
         .innerJoin(categories, eq(ingredients.categoryId, categories.id))
@@ -525,6 +541,10 @@ export function buildLarderServer(userId: string): McpServer {
           category: row.category,
           aliases: row.aliases,
           grams_per: row.gramsPer ?? null,
+          default_buy:
+            row.defaultBuySize === null
+              ? null
+              : { size: row.defaultBuySize, unit: row.defaultBuyUnit ?? row.stockUnit },
           measure_units: entryUnits({
             id: row.id,
             name: row.name,
@@ -848,7 +868,8 @@ export function buildLarderServer(userId: string): McpServer {
         week_start: z
           .string()
           .regex(/^\d{4}-\d{2}-\d{2}$/)
-          .describe("Monday of the week"),
+          .optional()
+          .describe("Monday of the week; defaults to this week"),
         note: z.string().max(500).optional().describe("Why this plan, in one or two sentences"),
         entries: z
           .array(
@@ -866,9 +887,10 @@ export function buildLarderServer(userId: string): McpServer {
     },
     async ({ week_start, note, entries }) => {
       const db = getDb();
+      const week = week_start ?? currentWeek();
 
       const outside = entries.filter((entry) => {
-        const offset = daysBetween(week_start, entry.day);
+        const offset = daysBetween(week, entry.day);
         return offset < 0 || offset > 6;
       });
       if (outside.length > 0) return text({ error: "Every day must fall inside that week." });
@@ -892,7 +914,7 @@ export function buildLarderServer(userId: string): McpServer {
       const foreign = recipeIds.filter((id) => !ownedIds.has(id));
       if (foreign.length > 0) return text({ error: "One or more recipes aren't in the library." });
 
-      const planId = await ensurePlan(userId, week_start);
+      const planId = await ensurePlan(userId, week);
 
       const targets = new Map<string, { day: string; slot: "lunch" | "dinner" }>();
       for (const entry of entries) {
@@ -967,10 +989,10 @@ export function buildLarderServer(userId: string): McpServer {
       });
 
       revalidatePath("/plan");
-      revalidatePath(`/plan/${week_start}`);
+      revalidatePath(`/plan/${week}`);
 
       return text({
-        week: week_start,
+        week,
         status: "draft",
         entries_written: entries.length,
         next: "Ask the human to open the Plan tab and activate or discard the draft.",

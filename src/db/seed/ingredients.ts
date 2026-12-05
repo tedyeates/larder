@@ -615,8 +615,10 @@ export const INGREDIENTS: readonly IngredientSeed[] = [
     name: "Stock cube",
     category: "dry",
     stockUnit: "each",
+    // A cube makes 500 ml of stock; the ml hint gives the volume bridge.
+    gramsPer: { each: 500, ml: 1 },
     shelfLifeDays: 730,
-    aliases: ["stock cubes", "bouillon"],
+    aliases: ["stock cubes", "bouillon", "stock cube", "stock"],
   },
   { name: "Lentils", category: "dry", stockUnit: "g", gramsPer: { cup: 200 }, shelfLifeDays: 730 },
   {
@@ -720,7 +722,7 @@ export const INGREDIENTS: readonly IngredientSeed[] = [
     stockUnit: "can",
     gramsPer: { can: 400 },
     shelfLifeDays: 730,
-    aliases: ["tinned tomatoes"],
+    aliases: ["tinned tomatoes", "crushed tomatoes"],
   },
   {
     name: "Coconut milk",

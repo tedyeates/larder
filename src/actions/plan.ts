@@ -1,11 +1,21 @@
 "use server";
 
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getDb } from "@/db";
-import { leftovers, mealPlanEntries, mealPlans, recipes } from "@/db/schema";
+import {
+  ingredients,
+  leftovers,
+  mealPlanEntries,
+  mealPlans,
+  planSubstitutions,
+  recipeIngredients,
+  recipes,
+} from "@/db/schema";
 import { daysBetween } from "@/domain/dates";
+import { leftoverStatusForPortions } from "@/domain/leftovers";
+import { convertBetweenIngredients, isUnitCode, toBase, type UnitCode } from "@/domain/units";
 import { auth } from "@/lib/auth/server";
 import { ensurePlan } from "@/lib/plan";
 import { getOrCreateAppUser } from "@/lib/users";
@@ -294,6 +304,153 @@ export async function addPlannedLeftover(input: unknown): Promise<PlanActionResu
   return { message: `${recipe.title} planned as leftovers.` };
 }
 
+const substitutionInput = z.object({
+  entryId: z.uuid(),
+  ingredientId: z.uuid(),
+  /** Null (or the same ingredient) removes the swap. */
+  substituteId: z.uuid().nullable(),
+});
+
+/**
+ * Swap one ingredient for a single planned meal. The recipe is untouched. A
+ * swap is rejected when the substitute cannot be measured in the recipe's
+ * units, because the cook and shopping list must stay exact.
+ */
+export async function setPlanSubstitution(input: unknown): Promise<PlanActionResult> {
+  const parsed = substitutionInput.safeParse(input);
+  if (!parsed.success) return { error: "That swap request was malformed." };
+
+  const user = await context();
+  if (!user) return { error: "You are signed out." };
+
+  const db = getDb();
+  const [entry] = await db
+    .select({
+      id: mealPlanEntries.id,
+      kind: mealPlanEntries.kind,
+      recipeId: mealPlanEntries.recipeId,
+      status: mealPlanEntries.status,
+      week: mealPlans.weekStart,
+    })
+    .from(mealPlanEntries)
+    .innerJoin(mealPlans, eq(mealPlanEntries.planId, mealPlans.id))
+    .where(and(eq(mealPlanEntries.id, parsed.data.entryId), eq(mealPlans.userId, user.id)))
+    .limit(1);
+  if (!entry) return { error: "That meal isn't on your plan." };
+  if (entry.kind !== "recipe" || entry.recipeId === null) {
+    return { error: "Only a recipe can swap ingredients." };
+  }
+  if (entry.status !== "planned") {
+    return { error: "This meal is already cooked; swaps only apply before cooking." };
+  }
+
+  if (parsed.data.substituteId === null || parsed.data.substituteId === parsed.data.ingredientId) {
+    await db
+      .delete(planSubstitutions)
+      .where(
+        and(
+          eq(planSubstitutions.planEntryId, entry.id),
+          eq(planSubstitutions.ingredientId, parsed.data.ingredientId),
+        ),
+      );
+    revalidatePath(`/plan/${entry.week}`);
+    return { message: "Swap removed." };
+  }
+
+  const pair = await db
+    .select({
+      id: ingredients.id,
+      name: ingredients.name,
+      stockUnit: ingredients.stockUnit,
+      gramsPer: ingredients.gramsPer,
+    })
+    .from(ingredients)
+    .where(
+      and(
+        eq(ingredients.userId, user.id),
+        inArray(ingredients.id, [parsed.data.ingredientId, parsed.data.substituteId]),
+      ),
+    );
+
+  const original = pair.find((item) => item.id === parsed.data.ingredientId);
+  const substitute = pair.find((item) => item.id === parsed.data.substituteId);
+  if (!original || !substitute) return { error: "That ingredient isn't in your catalogue." };
+
+  const lines = await db
+    .select({ quantity: recipeIngredients.quantity, unit: recipeIngredients.unit })
+    .from(recipeIngredients)
+    .where(
+      and(
+        eq(recipeIngredients.recipeId, entry.recipeId),
+        eq(recipeIngredients.ingredientId, original.id),
+      ),
+    );
+  if (lines.length === 0) return { error: "That ingredient isn't part of this recipe." };
+
+  const fromIngredient = {
+    id: original.id,
+    name: original.name,
+    stockUnit: original.stockUnit as UnitCode,
+    gramsPer: original.gramsPer ?? undefined,
+  };
+  const toIngredient = {
+    id: substitute.id,
+    name: substitute.name,
+    stockUnit: substitute.stockUnit as UnitCode,
+    gramsPer: substitute.gramsPer ?? undefined,
+  };
+
+  let measured = 0;
+  for (const line of lines) {
+    if (line.quantity === null || line.unit === null || !isUnitCode(line.unit)) continue;
+    try {
+      const amount = toBase(line.quantity, line.unit, fromIngredient);
+      convertBetweenIngredients(amount, fromIngredient, toIngredient);
+      measured += 1;
+    } catch {
+      return {
+        error: `${substitute.name} can't be measured in ${line.unit} for this recipe. Add a gram weight to one of the ingredients first.`,
+      };
+    }
+  }
+  if (measured === 0) {
+    return { error: "This ingredient has no measured lines, so a swap wouldn't change anything." };
+  }
+
+  await db
+    .insert(planSubstitutions)
+    .values({
+      planEntryId: entry.id,
+      ingredientId: original.id,
+      substituteId: substitute.id,
+    })
+    .onConflictDoUpdate({
+      target: [planSubstitutions.planEntryId, planSubstitutions.ingredientId],
+      set: { substituteId: substitute.id },
+    });
+
+  revalidatePath(`/plan/${entry.week}`);
+  return { message: `${substitute.name} instead of ${original.name} for this meal.` };
+}
+
+export async function clearPlanSubstitutions(entryId: string): Promise<PlanActionResult> {
+  const user = await context();
+  if (!user) return { error: "You are signed out." };
+
+  const db = getDb();
+  const [entry] = await db
+    .select({ id: mealPlanEntries.id, week: mealPlans.weekStart })
+    .from(mealPlanEntries)
+    .innerJoin(mealPlans, eq(mealPlanEntries.planId, mealPlans.id))
+    .where(and(eq(mealPlanEntries.id, entryId), eq(mealPlans.userId, user.id)))
+    .limit(1);
+  if (!entry) return { error: "That meal isn't on your plan." };
+
+  await db.delete(planSubstitutions).where(eq(planSubstitutions.planEntryId, entry.id));
+  revalidatePath(`/plan/${entry.week}`);
+  return { message: "Swaps cleared." };
+}
+
 export async function activatePlan(week: unknown): Promise<PlanActionResult> {
   const parsed = weekInput.safeParse(week);
   if (!parsed.success) return { error: "That week doesn't look right." };
@@ -364,18 +521,74 @@ export async function discardLeftover(leftoverId: string): Promise<PlanActionRes
     .where(and(eq(leftovers.id, leftoverId), eq(leftovers.userId, user.id)))
     .limit(1);
   if (!batch) return { error: "That leftover is gone." };
-  if (batch.status !== "available") return { error: "That leftover is already spoken for." };
+  if (batch.status === "discarded") return { error: "That leftover was already discarded." };
+  if (batch.status === "eaten") return { error: "That leftover has already been eaten." };
 
-  const [used] = await db
-    .select({ id: mealPlanEntries.id })
-    .from(mealPlanEntries)
-    .where(and(eq(mealPlanEntries.leftoverId, leftoverId), eq(mealPlanEntries.status, "planned")))
+  // A planned meal can point at this batch from a week you aren't looking at.
+  // Refusing would leave the batch on every plan page with no visible way to
+  // remove it, so discard also releases those meals (they stay in history as
+  // skipped).
+  const released = await db.transaction(async (tx) => {
+    const skipped = await tx
+      .update(mealPlanEntries)
+      .set({ status: "skipped" })
+      .where(and(eq(mealPlanEntries.leftoverId, leftoverId), eq(mealPlanEntries.status, "planned")))
+      .returning({ id: mealPlanEntries.id });
+
+    await tx
+      .update(leftovers)
+      .set({ portions: 0, status: "discarded" })
+      .where(eq(leftovers.id, leftoverId));
+
+    return skipped.length;
+  });
+
+  revalidatePath("/plan/[week]", "page");
+  return {
+    message:
+      released > 0
+        ? `Leftover discarded and ${released} planned meal(s) released.`
+        : "Leftover discarded.",
+  };
+}
+
+const portionsInput = z.object({
+  leftoverId: z.uuid(),
+  portions: z.coerce.number().min(0).max(48),
+});
+
+/**
+ * Set how many portions are left in a cooked batch. The cooking list uses this
+ * as an up/down stepper: eating a portion decrements it, and correcting a
+ * miscount increments it. Nothing touches the pantry — the ingredients were
+ * deducted when the dish was cooked.
+ */
+export async function setLeftoverPortions(input: unknown): Promise<PlanActionResult> {
+  const parsed = portionsInput.safeParse(input);
+  if (!parsed.success) return { error: "That portion count doesn't look right." };
+
+  const user = await context();
+  if (!user) return { error: "You are signed out." };
+
+  const db = getDb();
+  const [batch] = await db
+    .select({ id: leftovers.id, status: leftovers.status })
+    .from(leftovers)
+    .where(and(eq(leftovers.id, parsed.data.leftoverId), eq(leftovers.userId, user.id)))
     .limit(1);
-  if (used) return { error: "Remove the planned meal that uses it first." };
+  if (!batch) return { error: "That leftover is gone." };
+  if (batch.status === "discarded") return { error: "That leftover was discarded." };
 
-  await db.update(leftovers).set({ status: "discarded" }).where(eq(leftovers.id, leftoverId));
-  revalidatePath("/plan");
-  return { message: "Leftover discarded." };
+  const portions = Math.round(parsed.data.portions * 2) / 2;
+  await db
+    .update(leftovers)
+    .set({ portions, status: leftoverStatusForPortions(portions) })
+    .where(eq(leftovers.id, batch.id));
+
+  revalidatePath("/plan/[week]", "page");
+  return {
+    message: portions <= 0 ? "No portions left." : `${portions} portion(s) left.`,
+  };
 }
 
 export async function removePlanEntry(entryId: string): Promise<PlanActionResult> {
@@ -400,11 +613,13 @@ export async function removePlanEntry(entryId: string): Promise<PlanActionResult
   await db.transaction(async (tx) => {
     if (row.kind === "leftover" && row.leftoverId) {
       const [batch] = await tx
-        .select({ portions: leftovers.portions })
+        .select({ portions: leftovers.portions, status: leftovers.status })
         .from(leftovers)
         .where(eq(leftovers.id, row.leftoverId))
         .limit(1);
-      if (batch) {
+      // Don't resurrect a batch that was discarded or fully eaten after this
+      // meal was planned against it.
+      if (batch && batch.status !== "discarded" && batch.status !== "eaten") {
         await tx
           .update(leftovers)
           .set({ portions: batch.portions + row.portions, status: "available" })

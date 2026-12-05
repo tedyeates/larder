@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getDb } from "@/db";
@@ -8,13 +8,16 @@ import {
   ingredients,
   mealPlanEntries,
   mealPlans,
+  planSubstitutions,
   recipeIngredients,
   recipes,
   shoppingItems,
   shoppingLists,
   stockEntries,
 } from "@/db/schema";
+import { isIsoDate, todayIso } from "@/domain/dates";
 import { balance } from "@/domain/ledger";
+import { packNote, roundUpToPacks } from "@/domain/packs";
 import { diffAgainstPantry, planRequirements } from "@/domain/plan";
 import { assertUnitCode, baseUnitFor, isUnitCode, toBase, type UnitCode } from "@/domain/units";
 import { auth } from "@/lib/auth/server";
@@ -39,6 +42,40 @@ export interface ShopResult {
 
 const weekInput = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
+interface BuyableIngredient {
+  readonly id: string;
+  readonly name: string;
+  readonly stockUnit: UnitCode;
+  readonly gramsPer?: Partial<Record<UnitCode, number>>;
+  readonly defaultBuySize: number | null;
+  readonly defaultBuyUnit: string | null;
+}
+
+/**
+ * The default pack converted into the ingredient's stock unit, with the size as
+ * typed for the note. Null when there is no usable buy size: the shortfall then
+ * stays exact rather than guessing a pack.
+ */
+function buyPackFor(
+  item: BuyableIngredient,
+): { readonly baseSize: number; readonly size: number; readonly unit: string } | null {
+  if (item.defaultBuySize === null || item.defaultBuySize <= 0) return null;
+  const unit = item.defaultBuyUnit ?? item.stockUnit;
+  if (!isUnitCode(unit)) return null;
+  try {
+    const baseSize = toBase(item.defaultBuySize, unit, {
+      id: item.id,
+      name: item.name,
+      stockUnit: item.stockUnit,
+      gramsPer: item.gramsPer,
+    });
+    if (!(baseSize > 0)) return null;
+    return { baseSize, size: item.defaultBuySize, unit };
+  } catch {
+    return null;
+  }
+}
+
 export async function generateShoppingList(week: unknown): Promise<ShopResult> {
   const parsed = weekInput.safeParse(week);
   if (!parsed.success) return { error: "That week doesn't look right." };
@@ -48,7 +85,11 @@ export async function generateShoppingList(week: unknown): Promise<ShopResult> {
   const db = getDb();
 
   const planned = await db
-    .select({ recipeId: mealPlanEntries.recipeId, portions: mealPlanEntries.portions })
+    .select({
+      id: mealPlanEntries.id,
+      recipeId: mealPlanEntries.recipeId,
+      portions: mealPlanEntries.portions,
+    })
     .from(mealPlanEntries)
     .innerJoin(mealPlans, eq(mealPlanEntries.planId, mealPlans.id))
     .where(
@@ -60,8 +101,40 @@ export async function generateShoppingList(week: unknown): Promise<ShopResult> {
       ),
     );
 
+  const swaps =
+    planned.length === 0
+      ? []
+      : await db
+          .select({
+            entryId: planSubstitutions.planEntryId,
+            ingredientId: planSubstitutions.ingredientId,
+            substituteId: planSubstitutions.substituteId,
+          })
+          .from(planSubstitutions)
+          .where(
+            inArray(
+              planSubstitutions.planEntryId,
+              planned.map((row) => row.id),
+            ),
+          );
+
+  const swapsByEntry = new Map<string, Map<string, string>>();
+  for (const swap of swaps) {
+    const map = swapsByEntry.get(swap.entryId) ?? new Map<string, string>();
+    map.set(swap.ingredientId, swap.substituteId);
+    swapsByEntry.set(swap.entryId, map);
+  }
+
   const meals = planned.flatMap((row) =>
-    row.recipeId === null ? [] : [{ recipeId: row.recipeId, portions: row.portions }],
+    row.recipeId === null
+      ? []
+      : [
+          {
+            recipeId: row.recipeId,
+            portions: row.portions,
+            substitutions: swapsByEntry.get(row.id) ?? new Map<string, string>(),
+          },
+        ],
   );
   if (meals.length === 0) return { message: "Nothing planned that week. Add a meal first." };
 
@@ -84,6 +157,8 @@ export async function generateShoppingList(week: unknown): Promise<ShopResult> {
         name: item.name,
         stockUnit: item.stockUnit as UnitCode,
         gramsPer: item.gramsPer ?? undefined,
+        defaultBuySize: item.defaultBuySize,
+        defaultBuyUnit: item.defaultBuyUnit,
       },
     ]),
   );
@@ -140,6 +215,15 @@ export async function generateShoppingList(week: unknown): Promise<ShopResult> {
     const item = ingredientMap.get(shortfall.ingredientId);
     if (!item) continue;
 
+    // Buy a whole pack, not 437 g of a 500 g bag.
+    const pack = buyPackFor(item);
+    const packs = pack === null ? 0 : roundUpToPacks(shortfall.shortfall, pack.baseSize);
+    const quantity =
+      pack === null
+        ? shortfall.shortfall
+        : Math.round(packs * pack.baseSize * 1_000_000) / 1_000_000;
+    const note = pack === null ? null : packNote(packs, pack);
+
     const [existing] = await db
       .select({
         id: shoppingItems.id,
@@ -164,7 +248,7 @@ export async function generateShoppingList(week: unknown): Promise<ShopResult> {
       }
       await db
         .update(shoppingItems)
-        .set({ quantity: shortfall.shortfall, unit: baseUnitFor(item.stockUnit) })
+        .set({ quantity, unit: baseUnitFor(item.stockUnit), note })
         .where(eq(shoppingItems.id, existing.id));
       written += 1;
       continue;
@@ -175,8 +259,9 @@ export async function generateShoppingList(week: unknown): Promise<ShopResult> {
       listId: list.id,
       ingredientId: item.id,
       label: item.name,
-      quantity: shortfall.shortfall,
+      quantity,
       unit: baseUnitFor(item.stockUnit),
+      note,
       origin: "generated",
       status: "pending",
     });
@@ -258,11 +343,57 @@ export async function updateShoppingItem(itemId: string, input: unknown): Promis
 
   await db
     .update(shoppingItems)
-    .set({ quantity: parsed.data.quantity, unit, quantityLocked: true })
+    .set({ quantity: parsed.data.quantity, unit, quantityLocked: true, note: null })
     .where(eq(shoppingItems.id, row.id));
 
   revalidatePath("/shop");
   return { message: `${row.label} set to ${parsed.data.quantity} ${unit}.` };
+}
+
+const scheduleInput = z.object({
+  buyOn: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable(),
+});
+
+/**
+ * Move an item between the active list and Scheduled. Scheduling keeps it out
+ * of TickTick until the day arrives, because a task for next Saturday is noise
+ * in today's shop.
+ */
+export async function scheduleShoppingItem(itemId: string, raw: unknown): Promise<ShopResult> {
+  const parsed = scheduleInput.safeParse(raw);
+  if (!parsed.success) return { error: "Pick a valid date." };
+  if (parsed.data.buyOn !== null && !isIsoDate(parsed.data.buyOn)) {
+    return { error: "Pick a valid date." };
+  }
+
+  const user = await context();
+  if (!user) return { error: "You are signed out." };
+
+  const row = await shoppingItemForUser(itemId, user.id);
+  if (!row) return { error: "That item is gone." };
+  if (row.status !== "pending") return { error: "Only unbought items can be scheduled." };
+
+  await getDb()
+    .update(shoppingItems)
+    .set({ buyOn: parsed.data.buyOn })
+    .where(eq(shoppingItems.id, row.id));
+
+  revalidatePath("/shop");
+
+  if (parsed.data.buyOn !== null && parsed.data.buyOn > todayIso()) {
+    // Best effort: don't leave a TickTick task for a future shop.
+    try {
+      await deleteTickTickTaskForItem(user.id, itemId);
+    } catch {
+      // The sync skips scheduled rows; a stray task is caught next time.
+    }
+    return { message: `${row.label} scheduled for ${parsed.data.buyOn}.` };
+  }
+
+  return { message: `${row.label} moved to the active list.` };
 }
 
 export async function tickShoppingItem(itemId: string): Promise<ShopResult> {
@@ -288,6 +419,11 @@ const manualInput = z.object({
   ingredientId: z.uuid().optional(),
   quantity: z.coerce.number().positive().max(1_000_000).optional(),
   unit: z.string().min(1).max(16).optional(),
+  /** Optional day to buy it; future dates wait in Scheduled. */
+  buyOn: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
 });
 
 export async function addManualItem(input: unknown): Promise<ShopResult> {
@@ -315,6 +451,7 @@ export async function addManualItem(input: unknown): Promise<ShopResult> {
     label: parsed.data.label,
     quantity: parsed.data.quantity ?? null,
     unit: unit ?? null,
+    buyOn: parsed.data.buyOn ?? null,
     origin: "manual",
     status: "pending",
   });

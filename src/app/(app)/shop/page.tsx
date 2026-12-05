@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { ShoppingList } from "@/components/shopping-list";
 import { TickTickSyncBar } from "@/components/ticktick-sync-bar";
+import { todayIso } from "@/domain/dates";
 import { auth } from "@/lib/auth/server";
 import { listIngredientOptions } from "@/lib/catalogue";
 import { currentWeek } from "@/lib/plan";
@@ -43,7 +44,12 @@ export default async function ShopPage() {
         lastSyncedAt={ticktick?.lastSyncedAt?.toISOString() ?? null}
       />
 
-      <ShoppingList rows={rows} ingredients={ingredients} week={currentWeek()} />
+      <ShoppingList
+        rows={rows}
+        ingredients={ingredients}
+        week={currentWeek()}
+        today={todayIso()}
+      />
     </main>
   );
 }

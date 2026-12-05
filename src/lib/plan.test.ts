@@ -8,10 +8,12 @@ function entry(
     kind: "recipe",
     recipeId: "recipe-1",
     leftoverId: null,
+    cookEventId: null,
     title: "Test",
     portions: 2,
     status: "planned",
     createdBy: "manual",
+    substitutions: [],
     ...overrides,
   };
 }

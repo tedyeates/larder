@@ -34,6 +34,15 @@ export function leftoverUseBy(cookedAt: string, days: number = DEFAULT_LEFTOVER_
   return addDays(cookedAt, days);
 }
 
+/**
+ * What a batch's status becomes after its portion count changes. A batch with
+ * nothing left reads as "eaten"; anything above zero is still available. Only
+ * a discard may set a batch to "discarded", which this helper never does.
+ */
+export function leftoverStatusForPortions(portions: number): "available" | "eaten" {
+  return roundAmount(Math.max(0, portions)) <= 0 ? "eaten" : "available";
+}
+
 export interface PortionConsumption {
   readonly taken: number;
   readonly remaining: number;

@@ -1,12 +1,26 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
-import { leftovers, mealPlanEntries, mealPlans, recipes } from "@/db/schema";
+import {
+  ingredients,
+  leftovers,
+  mealPlanEntries,
+  mealPlans,
+  planSubstitutions,
+  recipeIngredients,
+  recipes,
+} from "@/db/schema";
 import { startOfWeek, todayIso } from "@/domain/dates";
 
 export type Slot = "lunch" | "dinner";
 export const SLOTS: readonly Slot[] = ["lunch", "dinner"];
 
 export type EntryStatus = "planned" | "cooked" | "eaten" | "skipped";
+
+export interface PlanSubstitutionView {
+  readonly ingredientId: string;
+  readonly substituteId: string;
+  readonly substituteName: string;
+}
 
 export interface PlanEntryView {
   readonly id: string;
@@ -15,10 +29,13 @@ export interface PlanEntryView {
   readonly kind: "recipe" | "leftover";
   readonly recipeId: string | null;
   readonly leftoverId: string | null;
+  readonly cookEventId: string | null;
   readonly title: string;
   readonly portions: number;
   readonly status: EntryStatus;
   readonly createdBy: "manual" | "agent";
+  /** Ingredients this particular meal swaps, keyed by the recipe's original id. */
+  readonly substitutions: readonly PlanSubstitutionView[];
   /** Planning instructions carried by the recipe, for agents. */
   readonly aiNotes?: string | null;
 }
@@ -52,6 +69,7 @@ export async function loadWeek(userId: string, week: string): Promise<WeekView> 
       kind: mealPlanEntries.kind,
       recipeId: mealPlanEntries.recipeId,
       leftoverId: mealPlanEntries.leftoverId,
+      cookEventId: mealPlanEntries.cookEventId,
       portions: mealPlanEntries.portions,
       status: mealPlanEntries.status,
       createdBy: mealPlanEntries.createdBy,
@@ -66,6 +84,32 @@ export async function loadWeek(userId: string, week: string): Promise<WeekView> 
     .where(eq(mealPlanEntries.planId, plan.id))
     .orderBy(mealPlanEntries.day, mealPlanEntries.slot, mealPlanEntries.sortOrder);
 
+  const entryIds = rows.map((row) => row.id);
+  const substitutionRows =
+    entryIds.length === 0
+      ? []
+      : await db
+          .select({
+            entryId: planSubstitutions.planEntryId,
+            ingredientId: planSubstitutions.ingredientId,
+            substituteId: planSubstitutions.substituteId,
+            substituteName: ingredients.name,
+          })
+          .from(planSubstitutions)
+          .innerJoin(ingredients, eq(planSubstitutions.substituteId, ingredients.id))
+          .where(inArray(planSubstitutions.planEntryId, entryIds));
+
+  const byEntry = new Map<string, PlanSubstitutionView[]>();
+  for (const substitution of substitutionRows) {
+    const list = byEntry.get(substitution.entryId) ?? [];
+    list.push({
+      ingredientId: substitution.ingredientId,
+      substituteId: substitution.substituteId,
+      substituteName: substitution.substituteName,
+    });
+    byEntry.set(substitution.entryId, list);
+  }
+
   return {
     week,
     planId: plan.id,
@@ -77,10 +121,12 @@ export async function loadWeek(userId: string, week: string): Promise<WeekView> 
       kind: row.kind,
       recipeId: row.recipeId ?? row.leftoverRecipeId,
       leftoverId: row.leftoverId,
+      cookEventId: row.cookEventId,
       title: row.recipeTitle ?? row.leftoverLabel ?? "Meal",
       portions: row.portions,
       status: row.status,
       createdBy: row.createdBy,
+      substitutions: byEntry.get(row.id) ?? [],
       aiNotes: row.recipeNotes,
     })),
   };
@@ -117,24 +163,129 @@ export async function listRecipeOptions(userId: string): Promise<RecipeOption[]>
     .orderBy(recipes.title);
 }
 
+export interface SwapLine {
+  readonly recipeId: string;
+  readonly ingredientId: string;
+  readonly ingredientName: string;
+  readonly label: string;
+  readonly quantity: number | null;
+  readonly unit: string | null;
+}
+
+/** Matched recipe lines that a single meal may swap. */
+export async function listSwapLines(userId: string): Promise<SwapLine[]> {
+  return getDb()
+    .select({
+      recipeId: recipeIngredients.recipeId,
+      ingredientId: recipeIngredients.ingredientId,
+      ingredientName: ingredients.name,
+      label: recipeIngredients.rawText,
+      quantity: recipeIngredients.quantity,
+      unit: recipeIngredients.unit,
+    })
+    .from(recipeIngredients)
+    .innerJoin(recipes, eq(recipeIngredients.recipeId, recipes.id))
+    .innerJoin(ingredients, eq(recipeIngredients.ingredientId, ingredients.id))
+    .where(eq(recipes.userId, userId))
+    .orderBy(recipeIngredients.recipeId, recipeIngredients.sortOrder)
+    .then((rows) =>
+      rows.flatMap((row) =>
+        row.ingredientId === null
+          ? []
+          : [
+              {
+                recipeId: row.recipeId,
+                ingredientId: row.ingredientId,
+                ingredientName: row.ingredientName,
+                label: row.label,
+                quantity: row.quantity,
+                unit: row.unit,
+              },
+            ],
+      ),
+    );
+}
+
+export interface IngredientOption {
+  readonly id: string;
+  readonly name: string;
+  readonly stockUnit: string;
+}
+
+export async function listIngredientOptions(userId: string): Promise<IngredientOption[]> {
+  return getDb()
+    .select({ id: ingredients.id, name: ingredients.name, stockUnit: ingredients.stockUnit })
+    .from(ingredients)
+    .where(eq(ingredients.userId, userId))
+    .orderBy(ingredients.name);
+}
+
 export interface LeftoverOption {
   readonly id: string;
   readonly label: string;
   readonly portions: number;
+  readonly storedAt: string;
   readonly bestBefore: string | null;
+  readonly recipeId: string | null;
+  readonly cookEventId: string | null;
+  readonly status: "available" | "reserved";
 }
 
-export async function listLeftovers(userId: string): Promise<LeftoverOption[]> {
-  return getDb()
+/**
+ * Batches you can still draw on. `includeReserved` also returns empty batches
+ * that a planned meal has already claimed — the cooking list needs those so a
+ * cooked dish doesn't vanish once every portion has been earmarked.
+ */
+export async function listLeftovers(
+  userId: string,
+  options: { includeReserved?: boolean } = {},
+): Promise<LeftoverOption[]> {
+  const statuses = options.includeReserved
+    ? inArray(leftovers.status, ["available", "reserved"])
+    : eq(leftovers.status, "available");
+
+  const rows = await getDb()
     .select({
       id: leftovers.id,
       label: leftovers.label,
       portions: leftovers.portions,
+      storedAt: leftovers.storedAt,
       bestBefore: leftovers.bestBefore,
+      recipeId: leftovers.recipeId,
+      cookEventId: leftovers.cookEventId,
+      status: leftovers.status,
     })
     .from(leftovers)
-    .where(and(eq(leftovers.userId, userId), eq(leftovers.status, "available")))
+    .where(and(eq(leftovers.userId, userId), statuses))
     .orderBy(leftovers.storedAt);
+
+  return rows.map((row) => ({
+    ...row,
+    status: row.status === "reserved" ? "reserved" : "available",
+  }));
+}
+
+export interface AddTarget {
+  readonly week: string;
+  readonly day: string;
+  readonly slot: Slot;
+}
+
+/**
+ * Where a quick "Add to plan" lands: today, in the first free slot. The user
+ * can still move it afterwards, but the common case (planning tonight's dinner
+ * while reading a recipe) needs no date picking.
+ */
+export async function defaultAddTarget(
+  userId: string,
+  today: string = todayIso(),
+): Promise<AddTarget> {
+  const week = startOfWeek(today);
+  const view = await loadWeek(userId, week);
+  const lunchTaken = view.entries.some(
+    (entry) => entry.day === today && entry.slot === "lunch" && entry.status === "planned",
+  );
+  return { week, day: today, slot: lunchTaken ? "dinner" : "lunch" };
 }
 
 export function weekDays(week: string): string[] {

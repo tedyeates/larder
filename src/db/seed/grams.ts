@@ -59,7 +59,8 @@ export const KNOWN_GRAMS: Readonly<Record<string, Readonly<Partial<Record<UnitCo
   "rice-paper": { sheet: 8 },
   "pak-choi": { each: 150, cup: 70 },
   radish: { each: 15 },
-  "stock-cube": { each: 10 },
+  // Culinary yield, not the cube's own weight: one cube makes 500 ml of stock.
+  "stock-cube": { each: 500, ml: 1 },
   "tea-bag": { each: 2 },
   "bay-leaf": { each: 0.2 },
   "firm-tofu": { block: 400 },
