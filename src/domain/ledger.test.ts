@@ -4,6 +4,7 @@ import {
   balance,
   earliestBestBefore,
   expiryState,
+  isEffectivelyEmpty,
   lastRanOutAt,
   planDeduction,
   remainingLots,
@@ -19,6 +20,19 @@ function entry(overrides: Partial<StockEntry> & Pick<StockEntry, "id" | "quantit
     ...overrides,
   };
 }
+
+describe("isEffectivelyEmpty", () => {
+  it("treats a scaled fraction left in a lot as empty", () => {
+    expect(isEffectivelyEmpty(0.001111)).toBe(true);
+    expect(isEffectivelyEmpty(0)).toBe(true);
+    expect(isEffectivelyEmpty(-1)).toBe(true);
+  });
+
+  it("keeps a usable amount", () => {
+    expect(isEffectivelyEmpty(0.01)).toBe(false);
+    expect(isEffectivelyEmpty(10)).toBe(false);
+  });
+});
 
 describe("balance", () => {
   it("is the sum of every entry, signed", () => {
@@ -107,6 +121,17 @@ describe("expiryState", () => {
 });
 
 describe("planDeduction", () => {
+  it("clears a rounding speck as an ordinary deduction", () => {
+    const entries: StockEntry[] = [
+      entry({ id: "buy", quantity: 1 }),
+      entry({ id: "cook-a", quantity: -0.388889, reason: "cook" }),
+      entry({ id: "cook-b", quantity: -0.61, reason: "adjust" }),
+    ];
+    const deduction = planDeduction(entries, balance(entries));
+    expect(deduction.deducted).toBe(0.001111);
+    expect(deduction.consumptions).toHaveLength(1);
+  });
+
   it("draws oldest first and reports what was taken", () => {
     const entries = [
       entry({ id: "old", quantity: 200, acquiredAt: "2026-11-01" }),
@@ -200,7 +225,8 @@ describe("lastRanOutAt", () => {
   });
 });
 
-describe("dates", () => {  it("adds days across month and year boundaries", () => {
+describe("dates", () => {
+  it("adds days across month and year boundaries", () => {
     expect(addDays("2026-11-28", 5)).toBe("2026-12-03");
     expect(addDays("2026-12-31", 1)).toBe("2027-01-01");
   });

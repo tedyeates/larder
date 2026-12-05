@@ -22,6 +22,30 @@ describe("pantryStatus", () => {
     expect(status.onHand).toBe(0);
   });
 
+  it("is out when scaled deductions leave a rounding speck", () => {
+    const entries: StockEntry[] = [
+      stock(1),
+      {
+        id: "cook-a",
+        ingredientId: "rice",
+        quantity: -0.388889,
+        acquiredAt: "2026-11-02",
+        reason: "cook",
+      },
+      {
+        id: "cook-b",
+        ingredientId: "rice",
+        quantity: -0.61,
+        acquiredAt: "2026-11-03",
+        reason: "adjust",
+      },
+    ];
+    const status = pantryStatus({ entries, today });
+    expect(status.onHand).toBe(0.001111);
+    expect(status.out).toBe(true);
+    expect(statusLabel(status)).toBe("Out");
+  });
+
   it("is out when deductions exceed stock", () => {
     const entries: StockEntry[] = [
       stock(100),

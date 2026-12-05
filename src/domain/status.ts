@@ -11,7 +11,7 @@
  */
 
 import { daysBetween } from "./dates";
-import { balance, earliestBestBefore, type StockEntry } from "./ledger";
+import { balance, earliestBestBefore, isEffectivelyEmpty, type StockEntry } from "./ledger";
 import { roundAmount } from "./units";
 
 export interface PantryStatus {
@@ -37,7 +37,9 @@ export interface PantryStatusInput {
 export function pantryStatus(input: PantryStatusInput): PantryStatus {
   const soonWithinDays = input.soonWithinDays ?? 3;
   const onHand = balance(input.entries);
-  const out = onHand <= 0;
+  // Scaled fractions can leave a speck behind; treat it as empty so the chip
+  // and the "In stock" filter agree with the displayed quantity.
+  const out = isEffectivelyEmpty(onHand);
 
   const earliest = earliestBestBefore(input.entries);
   const daysUntilExpiry = earliest === null ? null : daysBetween(input.today, earliest);

@@ -26,7 +26,7 @@ function chipClass(row: PantryRow): string {
 function matchesFilter(row: PantryRow, filter: Filter): boolean {
   if (filter === "all") return true;
   // The pantry is stock, not catalogue: zero-quantity rows are opt-in.
-  if (filter === "in-stock") return row.onHand > 0;
+  if (filter === "in-stock") return row.status !== "Out";
   // "Running out" means low now, or ran out recently — not everything you have
   // never bought.
   return row.status === "Low" || row.useSoon || row.expired || row.recentlyRanOut;
@@ -84,7 +84,7 @@ export function PantryTable({
       .map(([category, group]) => ({ category, label: group.label, rows: group.rows }));
   }, [visible]);
 
-  const inStock = rows.filter((row) => row.onHand > 0).length;
+  const inStock = rows.filter((row) => row.status !== "Out").length;
   const attention = rows.filter(
     (row) => row.status === "Low" || row.useSoon || row.expired || row.recentlyRanOut,
   ).length;

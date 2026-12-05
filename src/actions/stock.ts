@@ -6,7 +6,7 @@ import { z } from "zod";
 import { getDb } from "@/db";
 import { ingredients, stockEntries } from "@/db/schema";
 import { addDays, todayIso } from "@/domain/dates";
-import { balance, planDeduction, type StockEntry } from "@/domain/ledger";
+import { balance, isEffectivelyEmpty, planDeduction, type StockEntry } from "@/domain/ledger";
 import { assertUnitCode, baseUnitFor, formatQuantity, toBase, type UnitCode } from "@/domain/units";
 import { auth } from "@/lib/auth/server";
 import { getOrCreateAppUser } from "@/lib/users";
@@ -197,6 +197,22 @@ export async function clearStock(ingredientId: string): Promise<AdjustResult> {
   const base = baseUnitFor(units.stockUnit);
 
   await db.transaction(async (tx) => {
+    if (deduction.consumptions.length === 0) {
+      // Guard against a rounding path that leaves a positive balance without a
+      // lot to draw from: write the residual off directly.
+      await tx.insert(stockEntries).values({
+        userId: appUser.id,
+        ingredientId: ingredient.id,
+        quantity: -onHand,
+        unitAsEntered: base,
+        quantityAsEntered: -onHand,
+        reason: "adjust",
+        acquiredAt: today,
+        note: "Cleared from pantry",
+      });
+      return;
+    }
+
     for (const consumption of deduction.consumptions) {
       await tx.insert(stockEntries).values({
         userId: appUser.id,
@@ -212,5 +228,8 @@ export async function clearStock(ingredientId: string): Promise<AdjustResult> {
   });
 
   revalidatePath("/pantry");
+  if (isEffectivelyEmpty(deduction.deducted) || deduction.consumptions.length === 0) {
+    return { message: `Cleared the last of ${ingredient.name}.` };
+  }
   return { message: `Cleared ${formatQuantity(deduction.deducted, units)} of ${ingredient.name}.` };
 }
