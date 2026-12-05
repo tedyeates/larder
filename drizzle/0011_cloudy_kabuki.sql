@@ -1,0 +1,1 @@
+ALTER TYPE "public"."plan_slot" ADD VALUE 'breakfast' BEFORE 'lunch';

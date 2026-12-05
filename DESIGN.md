@@ -141,14 +141,14 @@ actually cooked survives.
 
 | `meal_plan` | user_id, week_start (date), status (`draft`\|`active`\|`archived`), created_by (`manual`\|`agent`), notes |
 |---|---|
-| `meal_plan_entry` | plan_id, day (date), slot (`lunch`\|`dinner`), kind (`recipe`\|`leftover`), recipe_id (null when leftover), leftover_id (null when recipe), servings, status (`planned`\|`cooked`\|`eaten`\|`skipped`), cook_event_id |
+| `meal_plan_entry` | plan_id, day (date), slot (`breakfast`\|`lunch`\|`dinner`), kind (`recipe`\|`leftover`), recipe_id (null when leftover), leftover_id (null when recipe), servings, status (`planned`\|`cooked`\|`eaten`\|`skipped`), cook_event_id |
 | `cook_event` | user_id, recipe_id, plan_entry_id (nullable), servings_cooked, eaten_now, cooked_at, shortfall_count |
 | `leftover` | user_id, cook_event_id, recipe_id, servings, stored_at, best_before (default +3 days), status (`available`\|`reserved`\|`eaten`\|`discarded`), plan_entry_id (null when available) |
 | `plan_substitution` | plan_entry_id, ingredient_id (the recipe's line), substitute_id; unique per entry+ingredient |
 
 **Portions are the unit of a meal.** A recipe yields `recipe.servings` portions; a plan entry says
 how many portions to make. Cooking 4 and eating 1 creates 3 leftover portions, which are
-first-class records you can slot into any later lunch or dinner.
+first-class records you can slot into any later breakfast, lunch or dinner.
 
 - A `leftover` entry **never deducts ingredients** — the deduction happened when it was cooked.
 - Assigning a leftover to a slot moves it to `reserved`; eating it moves it to `eaten`. Unassigning
@@ -167,7 +167,6 @@ first-class records you can slot into any later lunch or dinner.
 - The **Cooking list** is an alternative view of a week: only dishes to cook, marked cooked when they
   happen, with a portions-left stepper over the resulting batch. It deliberately ignores the planned
   day, because cooking often slips.
-- Breakfast is deliberately not in the enum yet; adding `breakfast` later is a one-line enum change.
 
 Plans are **drafts until activated**. An agent can create a draft; only the user activates, edits or
 marks meals cooked.

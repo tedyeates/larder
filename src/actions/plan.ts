@@ -21,7 +21,7 @@ import { ensurePlan } from "@/lib/plan";
 import { getOrCreateAppUser } from "@/lib/users";
 
 const weekInput = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-const slotInput = z.enum(["lunch", "dinner"]);
+const slotInput = z.enum(["breakfast", "lunch", "dinner"]);
 
 async function context() {
   const { data: session } = await auth.getSession();
@@ -50,7 +50,7 @@ const addRecipeInput = z.object({
 async function nextSortOrder(
   planId: string,
   day: string,
-  slot: "lunch" | "dinner",
+  slot: "breakfast" | "lunch" | "dinner",
 ): Promise<number> {
   const rows = await getDb()
     .select({ sortOrder: mealPlanEntries.sortOrder })

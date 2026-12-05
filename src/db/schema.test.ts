@@ -165,6 +165,14 @@ describe("constraints", () => {
       [planId],
     );
     expect(count.rows[0]?.count).toBe("2");
+
+    await expect(
+      db.query(
+        `insert into meal_plan_entries (plan_id, day, slot, recipe_id)
+         values ($1, '2026-11-10', 'breakfast', $2)`,
+        [planId, first.rows[0]?.id],
+      ),
+    ).resolves.toBeDefined();
   });
 
   it("stores AI notes on a recipe", async () => {

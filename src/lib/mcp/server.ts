@@ -875,7 +875,7 @@ export function buildLarderServer(userId: string): McpServer {
           .array(
             z.object({
               day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-              slot: z.enum(["lunch", "dinner"]),
+              slot: z.enum(["breakfast", "lunch", "dinner"]),
               kind: z.enum(["recipe", "leftover"]).default("recipe"),
               recipe_id: z.uuid().optional(),
               portions: z.number().min(0.5).max(24),
@@ -916,7 +916,7 @@ export function buildLarderServer(userId: string): McpServer {
 
       const planId = await ensurePlan(userId, week);
 
-      const targets = new Map<string, { day: string; slot: "lunch" | "dinner" }>();
+      const targets = new Map<string, { day: string; slot: "breakfast" | "lunch" | "dinner" }>();
       for (const entry of entries) {
         targets.set(`${entry.day}:${entry.slot}`, { day: entry.day, slot: entry.slot });
       }

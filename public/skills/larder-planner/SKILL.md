@@ -81,7 +81,7 @@ Postgres directly — recipe lines belong to the app.
 
 ## Good output
 
-- A day-by-day list, lunch and dinner, with portions.
+- A day-by-day list, breakfast, lunch and dinner, with portions.
 - One line per meal naming the expiring ingredients it uses.
 - A short shopping list, grouped by what the plan actually needs.
 - Any ingredient whose unit blocked arithmetic, called out plainly.

@@ -10,9 +10,9 @@ import {
   recipes,
 } from "@/db/schema";
 import { startOfWeek, todayIso } from "@/domain/dates";
+import type { Slot } from "@/domain/slots";
 
-export type Slot = "lunch" | "dinner";
-export const SLOTS: readonly Slot[] = ["lunch", "dinner"];
+export { SLOTS, type Slot } from "@/domain/slots";
 
 export type EntryStatus = "planned" | "cooked" | "eaten" | "skipped";
 
@@ -282,10 +282,17 @@ export async function defaultAddTarget(
 ): Promise<AddTarget> {
   const week = startOfWeek(today);
   const view = await loadWeek(userId, week);
-  const lunchTaken = view.entries.some(
-    (entry) => entry.day === today && entry.slot === "lunch" && entry.status === "planned",
+  const taken = new Set(
+    view.entries
+      .filter((entry) => entry.day === today && entry.status === "planned")
+      .map((entry) => entry.slot),
   );
-  return { week, day: today, slot: lunchTaken ? "dinner" : "lunch" };
+  // Lunch and dinner stay the quick-add default; breakfast is the fallback
+  // when both are already planned.
+  const slot =
+    (["lunch", "dinner", "breakfast"] as const).find((candidate) => !taken.has(candidate)) ??
+    "dinner";
+  return { week, day: today, slot };
 }
 
 export function weekDays(week: string): string[] {

@@ -56,7 +56,7 @@ export function RecipeList({
   return (
     <div className="space-y-3">
       <p className="text-xs text-neutral-500">
-        Plan adds to {dayLabel} · {target.slot}
+        Plan adds to {dayLabel} · <span className="capitalize">{target.slot}</span>
       </p>
 
       {message !== null && (
