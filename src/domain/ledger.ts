@@ -48,6 +48,17 @@ export function balance(entries: readonly StockEntry[]): number {
   return roundAmount(entries.reduce((total, entry) => total + entry.quantity, 0));
 }
 
+/**
+ * Ledger sums carry fractions from scaled recipes (a third of a cabbage is
+ * 0.333333). Below this amount the pantry has nothing a person can use, even
+ * though the exact sum is still positive.
+ */
+export const EFFECTIVELY_EMPTY = 0.005;
+
+export function isEffectivelyEmpty(amount: number): boolean {
+  return roundAmount(amount) < EFFECTIVELY_EMPTY;
+}
+
 function compareLots(a: RemainingLot, b: RemainingLot): number {
   const byAcquired = compareIsoDates(a.acquiredAt, b.acquiredAt);
   if (byAcquired !== 0) return byAcquired;

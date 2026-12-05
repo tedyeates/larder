@@ -1,11 +1,14 @@
 "use client";
 
-import { Cog, Pencil } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Cog, Eraser, Pencil } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useMemo, useState, useTransition } from "react";
+import { clearStock } from "@/actions/stock";
 import type { IngredientOption } from "@/lib/catalogue";
 import type { PantryRow } from "@/lib/pantry";
 import { AddStockSheet } from "./add-stock-sheet";
 import { EditIngredientSheet } from "./edit-ingredient-sheet";
+import { PantryStepper } from "./pantry-stepper";
 import { StockSheet } from "./stock-sheet";
 import { SwipeActions } from "./swipe-actions";
 
@@ -23,7 +26,7 @@ function chipClass(row: PantryRow): string {
 function matchesFilter(row: PantryRow, filter: Filter): boolean {
   if (filter === "all") return true;
   // The pantry is stock, not catalogue: zero-quantity rows are opt-in.
-  if (filter === "in-stock") return row.onHand > 0;
+  if (filter === "in-stock") return row.status !== "Out";
   // "Running out" means low now, or ran out recently — not everything you have
   // never bought.
   return row.status === "Low" || row.useSoon || row.expired || row.recentlyRanOut;
@@ -36,11 +39,23 @@ export function PantryTable({
   rows: readonly PantryRow[];
   ingredients: readonly IngredientOption[];
 }) {
+  const router = useRouter();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("in-stock");
   const [selected, setSelected] = useState<PantryRow | null>(null);
   const [editing, setEditing] = useState<PantryRow | null>(null);
   const [adding, setAdding] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [, startClearing] = useTransition();
+
+  function clear(row: PantryRow) {
+    if (!window.confirm(`Clear all ${row.name} from the pantry?`)) return;
+    startClearing(async () => {
+      const result = await clearStock(row.id);
+      setMessage(result.error ?? result.message ?? null);
+      router.refresh();
+    });
+  }
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -65,13 +80,11 @@ export function PantryTable({
       }
     }
     return [...byCategory.entries()]
-      .sort(
-        (a, b) => a[1].sortOrder - b[1].sortOrder || a[1].label.localeCompare(b[1].label),
-      )
+      .sort((a, b) => a[1].sortOrder - b[1].sortOrder || a[1].label.localeCompare(b[1].label))
       .map(([category, group]) => ({ category, label: group.label, rows: group.rows }));
   }, [visible]);
 
-  const inStock = rows.filter((row) => row.onHand > 0).length;
+  const inStock = rows.filter((row) => row.status !== "Out").length;
   const attention = rows.filter(
     (row) => row.status === "Low" || row.useSoon || row.expired || row.recentlyRanOut,
   ).length;
@@ -128,7 +141,14 @@ export function PantryTable({
 
       <p className="text-sm text-neutral-500">
         {inStock} in stock · {attention} need attention · {visible.length} shown
+        <span className="block text-xs">
+          Tap − / + to move stock; pick the step between them (10 g or 10 ml by default).
+        </span>
       </p>
+
+      {message !== null && (
+        <p className="rounded-lg bg-neutral-100 px-3 py-2 text-sm dark:bg-neutral-900">{message}</p>
+      )}
 
       {groups.length === 0 ? (
         <div className="rounded-xl border border-dashed border-neutral-300 px-6 py-10 text-center dark:border-neutral-700">
@@ -183,6 +203,16 @@ export function PantryTable({
                           icon: <Cog size={15} />,
                           onClick: () => setEditing(row),
                         },
+                        ...(row.onHand > 0
+                          ? [
+                              {
+                                key: "clear",
+                                label: "Clear",
+                                icon: <Eraser size={15} />,
+                                onClick: () => clear(row),
+                              },
+                            ]
+                          : []),
                       ]}
                     >
                       <div className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
@@ -201,6 +231,7 @@ export function PantryTable({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:flex-nowrap sm:gap-3">
+                          <PantryStepper row={row} />
                           <span className="text-sm tabular-nums">{row.display}</span>
                           <span
                             className={`rounded-full px-2 py-0.5 text-xs font-medium ${chipClass(row)}`}
@@ -234,9 +265,7 @@ export function PantryTable({
           onClose={() => setEditing(null)}
         />
       )}
-      {adding && (
-        <AddStockSheet ingredients={ingredients} onClose={() => setAdding(false)} />
-      )}
+      {adding && <AddStockSheet ingredients={ingredients} onClose={() => setAdding(false)} />}
     </div>
   );
 }
