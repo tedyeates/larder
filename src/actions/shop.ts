@@ -319,6 +319,8 @@ export async function addRecipeToShoppingList(raw: unknown): Promise<ShopResult>
   if (!user) return { error: "You are signed out." };
   const db = getDb();
 
+  await rebalanceReservations(user.id);
+
   const [recipe] = await db
     .select()
     .from(recipes)
@@ -399,6 +401,13 @@ export async function addRecipeToShoppingList(raw: unknown): Promise<ShopResult>
           })),
       ),
     );
+  }
+
+  // Meal reservations have first claim: a standalone recipe should top up the
+  // list for anything the pantry cannot cover after those claims.
+  const reserved = await reservedByIngredient(user.id);
+  for (const [ingredientId, quantity] of reserved) {
+    balances.set(ingredientId, Math.max(0, (balances.get(ingredientId) ?? 0) - quantity));
   }
 
   const shortfalls = diffAgainstPantry(requirements, balances);
