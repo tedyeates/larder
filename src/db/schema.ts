@@ -290,6 +290,35 @@ export const planSubstitutions = pgTable(
   ],
 );
 
+/**
+ * A planned meal's claim on the pantry. `required` is what the recipe needs;
+ * `reserved` is the part of that need the pantry can actually cover once every
+ * earlier planned meal has taken its share. Reservation is greedy and
+ * chronological, so two meals cannot both claim the same jar.
+ */
+export const planReservations = pgTable(
+  "plan_reservations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    planEntryId: uuid("plan_entry_id")
+      .notNull()
+      .references(() => mealPlanEntries.id, { onDelete: "cascade" }),
+    ingredientId: uuid("ingredient_id")
+      .notNull()
+      .references(() => ingredients.id, { onDelete: "cascade" }),
+    required: numeric("required", { precision: 14, scale: 6, mode: "number" }).notNull(),
+    reserved: numeric("reserved", { precision: 14, scale: 6, mode: "number" }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("plan_reservations_entry_ingredient_idx").on(table.planEntryId, table.ingredientId),
+    index("plan_reservations_user_ingredient_idx").on(table.userId, table.ingredientId),
+  ],
+);
+
 export const stockEntries = pgTable(
   "stock_entries",
   {
@@ -345,11 +374,6 @@ export const shoppingItems = pgTable(
     quantity: numeric("quantity", { precision: 14, scale: 6, mode: "number" }),
     unit: text("unit"),
     note: text("note"),
-    /**
-     * The day you intend to buy it. Before this date the item waits in the
-     * Scheduled group: it cannot be ticked and is not pushed to TickTick.
-     */
-    buyOn: date("buy_on", { mode: "string" }),
     /**
      * The human has adjusted this amount (a pack of 3 nests, say). Refreshing
      * the list leaves it alone instead of recalculating the shortfall over it.

@@ -1,16 +1,14 @@
 "use client";
 
-import { CalendarCheck, Pencil, Trash2 } from "lucide-react";
+import { Pencil, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useOptimistic, useState, useTransition } from "react";
 import {
   addManualItem,
   removeShoppingItem,
-  scheduleShoppingItem,
   tickShoppingItem,
   updateShoppingItem,
 } from "@/actions/shop";
-import { preferredBuyAmount } from "@/domain/buying";
 import { baseUnitFor, entryUnits, isUnitCode, type UnitCode } from "@/domain/units";
 import type { IngredientOption } from "@/lib/catalogue";
 import type { ShoppingRow } from "@/lib/shop";
@@ -21,7 +19,6 @@ type OptimisticChange =
   | { kind: "tick"; id: string }
   | { kind: "remove"; id: string }
   | { kind: "edit"; id: string; quantity: number; unit: UnitCode }
-  | { kind: "schedule"; id: string; buyOn: string | null }
   | { kind: "add"; row: ShoppingRow };
 
 function amountDisplay(quantity: number, unit: string): string {
@@ -48,8 +45,6 @@ function applyChange(rows: readonly ShoppingRow[], change: OptimisticChange): Sh
             }
           : row,
       );
-    case "schedule":
-      return rows.map((row) => (row.id === change.id ? { ...row, buyOn: change.buyOn } : row));
     case "add":
       return [change.row, ...rows];
   }
@@ -59,12 +54,10 @@ export function ShoppingList({
   rows,
   ingredients,
   week,
-  today,
 }: {
   rows: readonly ShoppingRow[];
   ingredients: readonly IngredientOption[];
   week: string;
-  today: string;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -74,12 +67,10 @@ export function ShoppingList({
   const [catalogue, setCatalogue] = useState<IngredientOption[]>([...ingredients]);
   const [quantity, setQuantity] = useState("");
   const [unit, setUnit] = useState<UnitCode>("g");
-  const [buyOn, setBuyOn] = useState("");
   const [editing, setEditing] = useState<{
     id: string;
     quantity: string;
     unit: UnitCode;
-    buyOn: string;
   } | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
 
@@ -94,10 +85,6 @@ export function ShoppingList({
         ]),
       ]
     : (["g"] as UnitCode[]);
-
-  function isScheduled(row: ShoppingRow): boolean {
-    return row.buyOn !== null && row.buyOn > today;
-  }
 
   /** Units that make sense for an existing row: what it's in, what it's stocked in. */
   function unitsFor(row: ShoppingRow): UnitCode[] {
@@ -115,7 +102,6 @@ export function ShoppingList({
       id: row.id,
       quantity: row.quantity === null ? "" : String(row.quantity),
       unit: current ?? "each",
-      buyOn: row.buyOn ?? "",
     });
     setEditError(null);
   }
@@ -125,32 +111,18 @@ export function ShoppingList({
     const quantityChanged =
       editing.quantity !== "" &&
       (Number(editing.quantity) !== row.quantity || editing.unit !== row.unit);
-    const buyOnChanged = editing.buyOn !== (row.buyOn ?? "");
-    if (!quantityChanged && !buyOnChanged) return;
+    if (!quantityChanged) return;
 
     const quantity = Number(editing.quantity);
     const unit = editing.unit;
-    const nextBuyOn = editing.buyOn === "" ? null : editing.buyOn;
 
     startTransition(async () => {
-      if (quantityChanged) {
-        applyOptimistic({ kind: "edit", id: row.id, quantity, unit });
-        const result = await updateShoppingItem(row.id, { quantity, unit });
-        if (result.error) {
-          setEditError(result.error);
-          return;
-        }
+      applyOptimistic({ kind: "edit", id: row.id, quantity, unit });
+      const result = await updateShoppingItem(row.id, { quantity, unit });
+      if (result.error) {
+        setEditError(result.error);
+        return;
       }
-
-      if (buyOnChanged) {
-        applyOptimistic({ kind: "schedule", id: row.id, buyOn: nextBuyOn });
-        const result = await scheduleShoppingItem(row.id, { buyOn: nextBuyOn });
-        if (result.error) {
-          setEditError(result.error);
-          return;
-        }
-      }
-
       setEditing(null);
       setEditError(null);
       setMessage("Saved.");
@@ -179,15 +151,6 @@ export function ShoppingList({
     });
   }
 
-  function makeActive(row: ShoppingRow) {
-    startTransition(async () => {
-      applyOptimistic({ kind: "schedule", id: row.id, buyOn: null });
-      const result = await scheduleShoppingItem(row.id, { buyOn: null });
-      setMessage(result.error ?? result.message ?? null);
-      if (!result.error) router.refresh();
-    });
-  }
-
   function add() {
     if (!selected || quantity === "") return;
     const label = selected.name;
@@ -203,7 +166,6 @@ export function ShoppingList({
       ingredientId: selected.id,
       quantityLocked: false,
       note: null,
-      buyOn: buyOn === "" ? null : buyOn,
       ticktickTaskId: null,
       ticktickProjectId: null,
       ticktickTitle: null,
@@ -215,29 +177,25 @@ export function ShoppingList({
         label,
         quantity: amount,
         unit,
-        ...(buyOn === "" ? {} : { buyOn }),
       });
       setMessage(result.error ?? result.message ?? null);
       if (result.error) return;
       setQuantity("");
-      setBuyOn("");
       router.refresh();
     });
   }
 
-  const activeRows = visibleRows.filter((row) => row.status === "pending" && !isScheduled(row));
-  const scheduledRows = visibleRows.filter((row) => row.status === "pending" && isScheduled(row));
+  const pendingRows = visibleRows.filter((row) => row.status === "pending");
   const doneRows = visibleRows.filter((row) => row.status === "ticked");
 
   function renderRow(row: ShoppingRow) {
-    const scheduled = isScheduled(row);
     const body = (
       <div className="flex items-center gap-3 px-3 py-3">
         <input
           type="checkbox"
-          aria-label={scheduled ? `${row.label} is scheduled` : `Tick ${row.label}`}
+          aria-label={`Tick ${row.label}`}
           checked={row.status === "ticked"}
-          disabled={row.status !== "pending" || scheduled}
+          disabled={row.status !== "pending"}
           onChange={() => tick(row)}
           className="h-6 w-6 shrink-0 accent-neutral-900 disabled:opacity-40 dark:accent-neutral-100"
         />
@@ -281,20 +239,6 @@ export function ShoppingList({
                     </option>
                   ))}
                 </select>
-                <label className="flex items-center gap-1 text-xs text-neutral-500">
-                  Buy on
-                  <input
-                    type="date"
-                    value={editing.buyOn}
-                    onChange={(event) =>
-                      setEditing((current) =>
-                        current ? { ...current, buyOn: event.target.value } : current,
-                      )
-                    }
-                    aria-label={`Buy-on date for ${row.label}`}
-                    className="h-9 rounded-lg border border-neutral-300 px-2 text-xs dark:border-neutral-700 dark:bg-neutral-900"
-                  />
-                </label>
                 <button
                   type="button"
                   onClick={() => saveEdit(row)}
@@ -327,7 +271,6 @@ export function ShoppingList({
               {row.note === null ? "" : ` · ${row.note}`}
               {row.origin === "generated" ? " · from plan" : ""}
               {row.quantityLocked ? " · edited" : ""}
-              {scheduled ? ` · buy ${row.buyOn}` : ""}
             </p>
           )}
         </div>
@@ -344,16 +287,6 @@ export function ShoppingList({
         onClick: () => startEdit(row),
         tone: "primary" as const,
       },
-      ...(scheduled
-        ? [
-            {
-              key: "activate",
-              label: "Buy now",
-              icon: <CalendarCheck size={15} />,
-              onClick: () => makeActive(row),
-            },
-          ]
-        : []),
       {
         key: "remove",
         label: "Remove",
@@ -378,15 +311,14 @@ export function ShoppingList({
                 current.some((item) => item.id === option.id) ? current : [...current, option],
               );
               setIngredientId(option.id);
-
-              const preferred = preferredBuyAmount(option);
-              const preferredUnit = preferred?.unit ?? option.defaultBuyUnit;
               setUnit(
-                preferredUnit !== null && isUnitCode(preferredUnit)
-                  ? preferredUnit
+                option.defaultBuyUnit !== null && isUnitCode(option.defaultBuyUnit)
+                  ? option.defaultBuyUnit
                   : baseUnitFor(option.stockUnit),
               );
-              setQuantity(preferred === null ? "" : String(preferred.size));
+              if (option.defaultBuySize !== null) {
+                setQuantity(String(option.defaultBuySize));
+              }
             }}
           />
 
@@ -423,28 +355,14 @@ export function ShoppingList({
             Add
           </button>
         </div>
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-          <label className="flex items-center gap-2 text-xs text-neutral-500">
-            Buy on
-            <input
-              type="date"
-              value={buyOn}
-              onChange={(event) => setBuyOn(event.target.value)}
-              className="rounded-lg border border-neutral-300 px-2 py-1.5 text-xs dark:border-neutral-700 dark:bg-neutral-900"
-            />
-            <span>optional — future dates wait in Scheduled</span>
-          </label>
-          <p className="text-xs text-neutral-500">
-            Ticking adds it to the pantry with a best-before date.
-          </p>
-        </div>
+        <p className="mt-2 text-xs text-neutral-500">
+          Ticking adds it to the pantry with a best-before date.
+        </p>
       </section>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-neutral-500">
-          {activeRows.length} to buy
-          {scheduledRows.length > 0 ? ` · ${scheduledRows.length} scheduled` : ""} ·{" "}
-          {doneRows.length} bought
+          {pendingRows.length} to buy · {doneRows.length} bought
         </p>
         <span className="text-xs text-neutral-400">Week of {week}</span>
       </div>
@@ -459,25 +377,12 @@ export function ShoppingList({
         </p>
       ) : (
         <div className="space-y-4">
-          {activeRows.length > 0 && (
+          {pendingRows.length > 0 && (
             <ul className="divide-y divide-neutral-200 overflow-hidden rounded-xl border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
-              {activeRows.map((row) => (
+              {pendingRows.map((row) => (
                 <li key={row.id}>{renderRow(row)}</li>
               ))}
             </ul>
-          )}
-
-          {scheduledRows.length > 0 && (
-            <details className="overflow-hidden rounded-xl border border-neutral-200 dark:border-neutral-800">
-              <summary className="cursor-pointer px-3 py-2 text-sm font-medium text-neutral-600 dark:text-neutral-300">
-                Scheduled · {scheduledRows.length}
-              </summary>
-              <ul className="divide-y divide-neutral-200 border-t border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
-                {scheduledRows.map((row) => (
-                  <li key={row.id}>{renderRow(row)}</li>
-                ))}
-              </ul>
-            </details>
           )}
 
           {doneRows.length > 0 && (

@@ -279,6 +279,11 @@ export function WeekBoard({
             </span>
           )}
 
+          {entry.status === "planned" && entry.kind === "recipe" && entry.shortIngredients > 0 && (
+            <span className="block text-xs text-amber-600 dark:text-amber-400">
+              {entry.shortIngredients} ingredient(s) short
+            </span>
+          )}
           {entry.status === "planned" && entry.kind === "leftover" && entry.leftoverId === null && (
             <span className="block text-xs text-neutral-500">waiting for the cook</span>
           )}

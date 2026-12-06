@@ -14,6 +14,7 @@ function entry(
     status: "planned",
     createdBy: "manual",
     substitutions: [],
+    shortIngredients: 0,
     ...overrides,
   };
 }

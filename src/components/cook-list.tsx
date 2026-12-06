@@ -166,6 +166,13 @@ export function CookList({
           </p>
         )}
 
+        {entry.status === "planned" && entry.shortIngredients > 0 && (
+          <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
+            {entry.shortIngredients} ingredient(s) not fully reserved — the shopping list covers the
+            gap.
+          </p>
+        )}
+
         {entry.status === "cooked" &&
           (batch ? (
             <LeftoverStepper

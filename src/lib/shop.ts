@@ -16,8 +16,6 @@ export interface ShoppingRow {
   readonly quantityLocked: boolean;
   /** Pack hint, e.g. "2 × 500 g". */
   readonly note: string | null;
-  /** Day you intend to buy it; future dates wait in Scheduled. */
-  readonly buyOn: string | null;
   readonly ticktickTaskId: string | null;
   readonly ticktickProjectId: string | null;
   readonly ticktickTitle: string | null;
@@ -52,7 +50,6 @@ export async function getShoppingRows(listId: string): Promise<ShoppingRow[]> {
       ingredientId: shoppingItems.ingredientId,
       quantityLocked: shoppingItems.quantityLocked,
       note: shoppingItems.note,
-      buyOn: shoppingItems.buyOn,
       tickedAt: shoppingItems.tickedAt,
       ticktickTaskId: shoppingItems.ticktickTaskId,
       ticktickProjectId: shoppingItems.ticktickProjectId,
@@ -86,7 +83,6 @@ export async function getShoppingRows(listId: string): Promise<ShoppingRow[]> {
         ingredientId: row.ingredientId,
         quantityLocked: row.quantityLocked,
         note: row.note,
-        buyOn: row.buyOn,
         ticktickTaskId: row.ticktickTaskId,
         ticktickProjectId: row.ticktickProjectId,
         ticktickTitle: row.ticktickTitle,
@@ -120,7 +116,6 @@ export async function completeShoppingItem(
       quantity: shoppingItems.quantity,
       unit: shoppingItems.unit,
       status: shoppingItems.status,
-      buyOn: shoppingItems.buyOn,
     })
     .from(shoppingItems)
     .innerJoin(shoppingLists, eq(shoppingItems.listId, shoppingLists.id))
@@ -131,9 +126,6 @@ export async function completeShoppingItem(
   if (row.status !== "pending") return { message: "Already ticked." };
 
   const today = todayIso();
-  if (row.buyOn !== null && row.buyOn > today) {
-    return { error: `${row.label} is scheduled for ${row.buyOn}.` };
-  }
 
   if (
     row.ingredientId === null ||
@@ -189,6 +181,13 @@ export async function completeShoppingItem(
       .update(shoppingItems)
       .set({ status: "ticked", tickedAt: new Date(), resultingStockEntryId: entry?.id })
       .where(eq(shoppingItems.id, row.id));
+
+    // Remember what actually came home: next time this ingredient is planned,
+    // the default pack is the amount just bought.
+    await tx
+      .update(ingredients)
+      .set({ defaultBuySize: row.quantity, defaultBuyUnit: row.unit })
+      .where(eq(ingredients.id, item.id));
   });
 
   return { message: `${row.label} added to the pantry.` };

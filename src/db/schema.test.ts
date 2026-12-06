@@ -68,6 +68,7 @@ describe("migration", () => {
         "leftovers",
         "meal_plan_entries",
         "meal_plans",
+        "plan_reservations",
         "recipe_ingredients",
         "recipes",
         "shopping_items",

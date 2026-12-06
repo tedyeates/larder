@@ -18,6 +18,7 @@ import { leftoverStatusForPortions } from "@/domain/leftovers";
 import { convertBetweenIngredients, isUnitCode, toBase, type UnitCode } from "@/domain/units";
 import { auth } from "@/lib/auth/server";
 import { ensurePlan } from "@/lib/plan";
+import { rebalanceReservations } from "@/lib/reservations";
 import { getOrCreateAppUser } from "@/lib/users";
 
 const weekInput = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -117,6 +118,7 @@ export async function addRecipeToPlan(input: unknown): Promise<PlanActionResult>
     });
   }
 
+  await rebalanceReservations(user.id);
   revalidatePath(`/plan/${parsed.data.week}`);
   return { message: `${recipe.title} added.` };
 }
@@ -353,6 +355,7 @@ export async function setPlanSubstitution(input: unknown): Promise<PlanActionRes
           eq(planSubstitutions.ingredientId, parsed.data.ingredientId),
         ),
       );
+    await rebalanceReservations(user.id);
     revalidatePath(`/plan/${entry.week}`);
     return { message: "Swap removed." };
   }
@@ -429,6 +432,7 @@ export async function setPlanSubstitution(input: unknown): Promise<PlanActionRes
       set: { substituteId: substitute.id },
     });
 
+  await rebalanceReservations(user.id);
   revalidatePath(`/plan/${entry.week}`);
   return { message: `${substitute.name} instead of ${original.name} for this meal.` };
 }
@@ -447,6 +451,7 @@ export async function clearPlanSubstitutions(entryId: string): Promise<PlanActio
   if (!entry) return { error: "That meal isn't on your plan." };
 
   await db.delete(planSubstitutions).where(eq(planSubstitutions.planEntryId, entry.id));
+  await rebalanceReservations(user.id);
   revalidatePath(`/plan/${entry.week}`);
   return { message: "Swaps cleared." };
 }
@@ -467,6 +472,7 @@ export async function activatePlan(week: unknown): Promise<PlanActionResult> {
   if (!plan) return { error: "There's no plan for that week." };
 
   await db.update(mealPlans).set({ status: "active" }).where(eq(mealPlans.id, plan.id));
+  await rebalanceReservations(user.id);
   revalidatePath(`/plan/${parsed.data}`);
   revalidatePath("/plan");
   return { message: "Plan activated." };
@@ -505,6 +511,7 @@ export async function discardDraft(week: unknown): Promise<PlanActionResult> {
     }
   });
 
+  await rebalanceReservations(user.id);
   revalidatePath(`/plan/${parsed.data}`);
   revalidatePath("/plan");
   return { message: "Draft discarded." };
@@ -629,6 +636,7 @@ export async function removePlanEntry(entryId: string): Promise<PlanActionResult
     await tx.delete(mealPlanEntries).where(eq(mealPlanEntries.id, entryId));
   });
 
+  await rebalanceReservations(user.id);
   revalidatePath(`/plan/${row.week}`);
   return { message: "Removed." };
 }

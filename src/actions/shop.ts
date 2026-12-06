@@ -15,12 +15,12 @@ import {
   shoppingLists,
   stockEntries,
 } from "@/db/schema";
-import { isIsoDate, todayIso } from "@/domain/dates";
 import { balance } from "@/domain/ledger";
 import { packNote, roundUpToPacks } from "@/domain/packs";
 import { diffAgainstPantry, planRequirements, type Shortfall } from "@/domain/plan";
 import { assertUnitCode, baseUnitFor, isUnitCode, toBase, type UnitCode } from "@/domain/units";
 import { auth } from "@/lib/auth/server";
+import { rebalanceReservations, reservedByIngredient } from "@/lib/reservations";
 import { completeShoppingItem, getOpenList } from "@/lib/shop";
 import { completeTickTickTaskForItem, deleteTickTickTaskForItem } from "@/lib/ticktick";
 import { getOrCreateAppUser } from "@/lib/users";
@@ -157,6 +157,9 @@ export async function generateShoppingList(week: unknown): Promise<ShopResult> {
   if (!user) return { error: "You are signed out." };
   const db = getDb();
 
+  // Make the week's reservations reflect the current pantry before diffing.
+  await rebalanceReservations(user.id);
+
   const planned = await db
     .select({
       id: mealPlanEntries.id,
@@ -275,6 +278,16 @@ export async function generateShoppingList(week: unknown): Promise<ShopResult> {
           })),
       ),
     );
+  }
+
+  // Other weeks' meals have first claim on the stock. This week's own
+  // reservations are the demand being priced, so they are not subtracted.
+  const reservedElsewhere = await reservedByIngredient(
+    user.id,
+    planned.map((row) => row.id),
+  );
+  for (const [ingredientId, reserved] of reservedElsewhere) {
+    balances.set(ingredientId, Math.max(0, (balances.get(ingredientId) ?? 0) - reserved));
   }
 
   const shortfalls = diffAgainstPantry(requirements, balances);
@@ -481,52 +494,6 @@ export async function updateShoppingItem(itemId: string, input: unknown): Promis
   return { message: `${row.label} set to ${parsed.data.quantity} ${unit}.` };
 }
 
-const scheduleInput = z.object({
-  buyOn: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .nullable(),
-});
-
-/**
- * Move an item between the active list and Scheduled. Scheduling keeps it out
- * of TickTick until the day arrives, because a task for next Saturday is noise
- * in today's shop.
- */
-export async function scheduleShoppingItem(itemId: string, raw: unknown): Promise<ShopResult> {
-  const parsed = scheduleInput.safeParse(raw);
-  if (!parsed.success) return { error: "Pick a valid date." };
-  if (parsed.data.buyOn !== null && !isIsoDate(parsed.data.buyOn)) {
-    return { error: "Pick a valid date." };
-  }
-
-  const user = await context();
-  if (!user) return { error: "You are signed out." };
-
-  const row = await shoppingItemForUser(itemId, user.id);
-  if (!row) return { error: "That item is gone." };
-  if (row.status !== "pending") return { error: "Only unbought items can be scheduled." };
-
-  await getDb()
-    .update(shoppingItems)
-    .set({ buyOn: parsed.data.buyOn })
-    .where(eq(shoppingItems.id, row.id));
-
-  revalidatePath("/shop");
-
-  if (parsed.data.buyOn !== null && parsed.data.buyOn > todayIso()) {
-    // Best effort: don't leave a TickTick task for a future shop.
-    try {
-      await deleteTickTickTaskForItem(user.id, itemId);
-    } catch {
-      // The sync skips scheduled rows; a stray task is caught next time.
-    }
-    return { message: `${row.label} scheduled for ${parsed.data.buyOn}.` };
-  }
-
-  return { message: `${row.label} moved to the active list.` };
-}
-
 export async function tickShoppingItem(itemId: string): Promise<ShopResult> {
   const user = await context();
   if (!user) return { error: "You are signed out." };
@@ -550,11 +517,6 @@ const manualInput = z.object({
   ingredientId: z.uuid().optional(),
   quantity: z.coerce.number().positive().max(1_000_000).optional(),
   unit: z.string().min(1).max(16).optional(),
-  /** Optional day to buy it; future dates wait in Scheduled. */
-  buyOn: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .optional(),
 });
 
 export async function addManualItem(input: unknown): Promise<ShopResult> {
@@ -582,7 +544,6 @@ export async function addManualItem(input: unknown): Promise<ShopResult> {
     label: parsed.data.label,
     quantity: parsed.data.quantity ?? null,
     unit: unit ?? null,
-    buyOn: parsed.data.buyOn ?? null,
     origin: "manual",
     status: "pending",
   });

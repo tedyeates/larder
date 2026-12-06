@@ -135,6 +135,20 @@ export function StockSheet({ row, onClose }: { row: PantryRow; onClose: () => vo
             </label>
           </div>
 
+          {mode === "add" && (
+            <label className="block space-y-1 text-sm">
+              <span className="font-medium">Best before</span>
+              <input
+                name="bestBefore"
+                type="date"
+                className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900"
+              />
+              <span className="text-xs text-neutral-500">
+                Leave blank to use the shelf life for this ingredient.
+              </span>
+            </label>
+          )}
+
           <label className="block space-y-1 text-sm">
             <span className="font-medium">Note</span>
             <input
