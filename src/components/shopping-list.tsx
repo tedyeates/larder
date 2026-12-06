@@ -10,6 +10,7 @@ import {
   tickShoppingItem,
   updateShoppingItem,
 } from "@/actions/shop";
+import { preferredBuyAmount } from "@/domain/buying";
 import { baseUnitFor, entryUnits, isUnitCode, type UnitCode } from "@/domain/units";
 import type { IngredientOption } from "@/lib/catalogue";
 import type { ShoppingRow } from "@/lib/shop";
@@ -48,9 +49,7 @@ function applyChange(rows: readonly ShoppingRow[], change: OptimisticChange): Sh
           : row,
       );
     case "schedule":
-      return rows.map((row) =>
-        row.id === change.id ? { ...row, buyOn: change.buyOn } : row,
-      );
+      return rows.map((row) => (row.id === change.id ? { ...row, buyOn: change.buyOn } : row));
     case "add":
       return [change.row, ...rows];
   }
@@ -379,14 +378,15 @@ export function ShoppingList({
                 current.some((item) => item.id === option.id) ? current : [...current, option],
               );
               setIngredientId(option.id);
+
+              const preferred = preferredBuyAmount(option);
+              const preferredUnit = preferred?.unit ?? option.defaultBuyUnit;
               setUnit(
-                option.defaultBuyUnit !== null && isUnitCode(option.defaultBuyUnit)
-                  ? option.defaultBuyUnit
+                preferredUnit !== null && isUnitCode(preferredUnit)
+                  ? preferredUnit
                   : baseUnitFor(option.stockUnit),
               );
-              if (option.defaultBuySize !== null) {
-                setQuantity(String(option.defaultBuySize));
-              }
+              setQuantity(preferred === null ? "" : String(preferred.size));
             }}
           />
 

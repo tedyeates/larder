@@ -42,6 +42,8 @@ export interface CreatedIngredient {
   readonly gramsPer?: Partial<Record<UnitCode, number>>;
   readonly defaultBuySize: number | null;
   readonly defaultBuyUnit: string | null;
+  readonly lastBuySize: number | null;
+  readonly lastBuyUnit: string | null;
 }
 
 export interface UpdateUnitResult {
@@ -309,10 +311,7 @@ export async function mergeIngredients(raw: unknown): Promise<MergeIngredientsRe
   });
   const db = getDb();
 
-  const owned = await db
-    .select()
-    .from(ingredients)
-    .where(eq(ingredients.userId, user.id));
+  const owned = await db.select().from(ingredients).where(eq(ingredients.userId, user.id));
   const source = owned.find((item) => item.id === parsed.data.sourceId);
   const target = owned.find((item) => item.id === parsed.data.targetId);
   if (!source || !target) return { error: "Those ingredients aren't yours." };
@@ -516,6 +515,8 @@ export async function createIngredient(raw: unknown): Promise<CreateIngredientRe
         gramsPer: (existing.gramsPer as Partial<Record<UnitCode, number>> | null) ?? undefined,
         defaultBuySize: existing.defaultBuySize,
         defaultBuyUnit: existing.defaultBuyUnit,
+        lastBuySize: null,
+        lastBuyUnit: null,
       },
     };
   }
@@ -563,6 +564,8 @@ export async function createIngredient(raw: unknown): Promise<CreateIngredientRe
       gramsPer: (created.gramsPer as Partial<Record<UnitCode, number>> | null) ?? undefined,
       defaultBuySize: created.defaultBuySize,
       defaultBuyUnit: created.defaultBuyUnit,
+      lastBuySize: null,
+      lastBuyUnit: null,
     },
   };
 }

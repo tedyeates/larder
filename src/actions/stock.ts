@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, gte } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getDb } from "@/db";
@@ -23,6 +23,8 @@ const adjustInput = z.object({
 export interface AdjustResult {
   readonly error?: string;
   readonly message?: string;
+  /** The purchase lot just written, so the UI can offer a one-tap undo. */
+  readonly entryId?: string;
 }
 
 /**
@@ -80,20 +82,26 @@ export async function adjustStock(formData: FormData): Promise<AdjustResult> {
       parsed.data.bestBefore ??
       (ingredient.shelfLifeDays === null ? null : addDays(today, ingredient.shelfLifeDays));
 
-    await db.insert(stockEntries).values({
-      userId: appUser.id,
-      ingredientId: ingredient.id,
-      quantity: amountInBase,
-      unitAsEntered: parsed.data.unit,
-      quantityAsEntered: parsed.data.amount,
-      reason: "purchase",
-      acquiredAt: today,
-      bestBefore,
-      note: parsed.data.note,
-    });
+    const [entry] = await db
+      .insert(stockEntries)
+      .values({
+        userId: appUser.id,
+        ingredientId: ingredient.id,
+        quantity: amountInBase,
+        unitAsEntered: parsed.data.unit,
+        quantityAsEntered: parsed.data.amount,
+        reason: "purchase",
+        acquiredAt: today,
+        bestBefore,
+        note: parsed.data.note,
+      })
+      .returning({ id: stockEntries.id });
 
     revalidatePath("/pantry");
-    return { message: `Added ${formatQuantity(amountInBase, units)} of ${ingredient.name}.` };
+    return {
+      message: `Added ${formatQuantity(amountInBase, units)} of ${ingredient.name}.`,
+      entryId: entry?.id,
+    };
   }
 
   const lots = await db
@@ -232,4 +240,40 @@ export async function clearStock(ingredientId: string): Promise<AdjustResult> {
     return { message: `Cleared the last of ${ingredient.name}.` };
   }
   return { message: `Cleared ${formatQuantity(deduction.deducted, units)} of ${ingredient.name}.` };
+}
+
+/**
+ * Undo a just-added purchase lot. Restricted to purchase rows created in the
+ * last five minutes so a stale toast cannot erase real history.
+ */
+export async function undoStockEntry(entryId: string): Promise<AdjustResult> {
+  const parsed = z.uuid().safeParse(entryId);
+  if (!parsed.success) return { error: "That stock entry doesn't look right." };
+
+  const { data: session } = await auth.getSession();
+  if (!session?.user) return { error: "You are signed out." };
+
+  const appUser = await getOrCreateAppUser({
+    id: session.user.id,
+    email: session.user.email,
+    name: session.user.name,
+  });
+
+  const cutoff = new Date(Date.now() - 5 * 60_000);
+  const deleted = await getDb()
+    .delete(stockEntries)
+    .where(
+      and(
+        eq(stockEntries.id, parsed.data),
+        eq(stockEntries.userId, appUser.id),
+        eq(stockEntries.reason, "purchase"),
+        gte(stockEntries.createdAt, cutoff),
+      ),
+    )
+    .returning({ id: stockEntries.id });
+
+  if (deleted.length === 0) return { error: "That addition is already gone." };
+
+  revalidatePath("/pantry");
+  return { message: "Addition undone." };
 }

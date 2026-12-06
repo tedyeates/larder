@@ -3,10 +3,11 @@
 import { Minus, Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
-import { adjustStock } from "@/actions/stock";
+import { adjustStock, undoStockEntry } from "@/actions/stock";
 import { defaultPantryStep, pantryStepOptions } from "@/domain/pantry-step";
 import { baseUnitFor, formatQuantity, type IngredientUnits, type UnitCode } from "@/domain/units";
 import type { PantryRow } from "@/lib/pantry";
+import { useToast } from "./toast";
 
 function unitsFor(row: PantryRow): IngredientUnits {
   return {
@@ -28,6 +29,7 @@ function storageKey(row: PantryRow): string {
  */
 export function PantryStepper({ row }: { row: PantryRow }) {
   const router = useRouter();
+  const { showToast } = useToast();
   const [pending, startTransition] = useTransition();
   const [step, setStep] = useState(() => defaultPantryStep(row.stockUnit));
   const [message, setMessage] = useState<string | null>(null);
@@ -55,8 +57,27 @@ export function PantryStepper({ row }: { row: PantryRow }) {
       data.set("unit", base);
       data.set("mode", direction);
       const result = await adjustStock(data);
-      setMessage(result.error ?? result.message ?? null);
-      if (!result.error) router.refresh();
+      if (result.error) {
+        setMessage(result.error);
+        return;
+      }
+
+      const entryId = result.entryId;
+      router.refresh();
+
+      if (direction === "add" && entryId !== undefined) {
+        setMessage(null);
+        showToast({
+          message: result.message ?? "Added to pantry.",
+          undo: async () => {
+            await undoStockEntry(entryId);
+            router.refresh();
+          },
+        });
+        return;
+      }
+
+      setMessage(result.message ?? null);
     });
   }
 

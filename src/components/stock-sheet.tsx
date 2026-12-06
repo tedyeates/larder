@@ -1,9 +1,11 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { type FormEvent, useState, useTransition } from "react";
-import { adjustStock } from "@/actions/stock";
+import { adjustStock, undoStockEntry } from "@/actions/stock";
 import { entryUnits, type UnitCode } from "@/domain/units";
 import type { PantryRow } from "@/lib/pantry";
+import { useToast } from "./toast";
 
 type Mode = "add" | "use" | "discard";
 
@@ -20,6 +22,8 @@ const SUBMIT_LABEL: Record<Mode, string> = {
 };
 
 export function StockSheet({ row, onClose }: { row: PantryRow; onClose: () => void }) {
+  const router = useRouter();
+  const { showToast } = useToast();
   const [mode, setMode] = useState<Mode>("add");
   const [unit, setUnit] = useState<UnitCode>(row.stockUnit);
   const [error, setError] = useState<string | null>(null);
@@ -35,7 +39,22 @@ export function StockSheet({ row, onClose }: { row: PantryRow; onClose: () => vo
         setError(result.error);
         return;
       }
+
+      const entryId = result.entryId;
+      const added = mode === "add";
       onClose();
+      router.refresh();
+      showToast({
+        message: result.message ?? "Stock updated.",
+        ...(added && entryId !== undefined
+          ? {
+              undo: async () => {
+                await undoStockEntry(entryId);
+                router.refresh();
+              },
+            }
+          : {}),
+      });
     });
   }
 
@@ -115,20 +134,6 @@ export function StockSheet({ row, onClose }: { row: PantryRow; onClose: () => vo
               </select>
             </label>
           </div>
-
-          {mode === "add" && (
-            <label className="block space-y-1 text-sm">
-              <span className="font-medium">Best before</span>
-              <input
-                name="bestBefore"
-                type="date"
-                className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900"
-              />
-              <span className="text-xs text-neutral-500">
-                Leave blank to use the shelf life for this ingredient.
-              </span>
-            </label>
-          )}
 
           <label className="block space-y-1 text-sm">
             <span className="font-medium">Note</span>

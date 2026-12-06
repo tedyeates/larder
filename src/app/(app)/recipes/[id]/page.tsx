@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { AddRecipeToShopButton } from "@/components/add-recipe-to-shop";
 import { DeleteRecipeButton } from "@/components/delete-recipe-button";
 import { KeepScreenAwake } from "@/components/keep-screen-awake";
 import { PlanRecipeButton } from "@/components/plan-recipe-button";
@@ -83,6 +84,7 @@ export default async function RecipePage({
           <h1 className="text-3xl font-semibold tracking-tight text-balance">{recipe.title}</h1>
           <div className="flex shrink-0 flex-wrap items-start justify-end gap-2">
             <PlanRecipeButton recipeId={recipe.id} servings={portions} target={target} />
+            <AddRecipeToShopButton recipeId={recipe.id} portions={portions} />
             <Link
               href={`/recipes/${recipe.id}/edit`}
               className="rounded-lg border border-neutral-300 px-3 py-1.5 text-sm text-neutral-600 dark:border-neutral-700 dark:text-neutral-300"
