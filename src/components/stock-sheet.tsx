@@ -1,9 +1,11 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { type FormEvent, useState, useTransition } from "react";
-import { adjustStock } from "@/actions/stock";
+import { adjustStock, undoStockEntry } from "@/actions/stock";
 import { entryUnits, type UnitCode } from "@/domain/units";
 import type { PantryRow } from "@/lib/pantry";
+import { useToast } from "./toast";
 
 type Mode = "add" | "use" | "discard";
 
@@ -20,6 +22,8 @@ const SUBMIT_LABEL: Record<Mode, string> = {
 };
 
 export function StockSheet({ row, onClose }: { row: PantryRow; onClose: () => void }) {
+  const router = useRouter();
+  const { showToast } = useToast();
   const [mode, setMode] = useState<Mode>("add");
   const [unit, setUnit] = useState<UnitCode>(row.stockUnit);
   const [error, setError] = useState<string | null>(null);
@@ -35,7 +39,22 @@ export function StockSheet({ row, onClose }: { row: PantryRow; onClose: () => vo
         setError(result.error);
         return;
       }
+
+      const entryId = result.entryId;
+      const added = mode === "add";
       onClose();
+      router.refresh();
+      showToast({
+        message: result.message ?? "Stock updated.",
+        ...(added && entryId !== undefined
+          ? {
+              undo: async () => {
+                await undoStockEntry(entryId);
+                router.refresh();
+              },
+            }
+          : {}),
+      });
     });
   }
 

@@ -21,6 +21,7 @@ import { splitPortions } from "@/domain/leftovers";
 import { type RecipeLine, scaleRecipe } from "@/domain/plan";
 import { formatQuantity, isUnitCode, type UnitCode } from "@/domain/units";
 import { auth } from "@/lib/auth/server";
+import { rebalanceReservations, reservedForEntry } from "@/lib/reservations";
 import { getOrCreateAppUser } from "@/lib/users";
 
 const cookInput = z.object({
@@ -47,6 +48,10 @@ export async function cookEntry(input: unknown): Promise<CookResult> {
     name: session.user.name,
   });
   const db = getDb();
+
+  // A cook may only spend what this meal reserved. Recompute first so plans
+  // written before reservations existed, or stock changed since, are current.
+  await rebalanceReservations(user.id);
 
   const [entry] = await db
     .select({
@@ -96,7 +101,7 @@ export async function cookEntry(input: unknown): Promise<CookResult> {
     .limit(1);
   if (!recipe) return { error: "That recipe is gone." };
 
-  const [lines, catalogue, lots, swaps] = await Promise.all([
+  const [lines, catalogue, lots, swaps, reserved] = await Promise.all([
     db.select().from(recipeIngredients).where(eq(recipeIngredients.recipeId, recipe.id)),
     db.select().from(ingredients).where(eq(ingredients.userId, user.id)),
     db.select().from(stockEntries).where(eq(stockEntries.userId, user.id)),
@@ -107,6 +112,7 @@ export async function cookEntry(input: unknown): Promise<CookResult> {
       })
       .from(planSubstitutions)
       .where(eq(planSubstitutions.planEntryId, entry.id)),
+    reservedForEntry(entry.id),
   ]);
 
   const substitutionMap = new Map(swaps.map((swap) => [swap.ingredientId, swap.substituteId]));
@@ -172,11 +178,20 @@ export async function cookEntry(input: unknown): Promise<CookResult> {
     if (!event) throw new Error("Could not record the cook");
 
     for (const requirement of scaled.requirements) {
-      const deduction = planDeduction(
-        byIngredient.get(requirement.ingredientId) ?? [],
-        requirement.amount,
-      );
       const item = ingredientMap.get(requirement.ingredientId);
+      const reservedAmount = reserved.get(requirement.ingredientId) ?? 0;
+      const toDeduct = Math.min(requirement.amount, reservedAmount);
+
+      if (toDeduct <= 0) {
+        if (item) {
+          shortfalls.push(
+            `${item.name}: needed ${formatQuantity(requirement.amount, item)}, nothing reserved`,
+          );
+        }
+        continue;
+      }
+
+      const deduction = planDeduction(byIngredient.get(requirement.ingredientId) ?? [], toDeduct);
 
       for (const consumption of deduction.consumptions) {
         await tx.insert(stockEntries).values({
@@ -189,10 +204,16 @@ export async function cookEntry(input: unknown): Promise<CookResult> {
         });
       }
 
-      if (deduction.shortfall > 0 && item) {
-        shortfalls.push(
-          `${item.name}: needed ${formatQuantity(requirement.amount, item)}, had ${formatQuantity(deduction.available, item)}`,
-        );
+      if (item) {
+        if (toDeduct < requirement.amount) {
+          shortfalls.push(
+            `${item.name}: needed ${formatQuantity(requirement.amount, item)}, reserved ${formatQuantity(reservedAmount, item)}`,
+          );
+        } else if (deduction.shortfall > 0) {
+          shortfalls.push(
+            `${item.name}: needed ${formatQuantity(requirement.amount, item)}, had ${formatQuantity(deduction.available, item)}`,
+          );
+        }
       }
     }
 
@@ -271,6 +292,10 @@ export async function cookEntry(input: unknown): Promise<CookResult> {
       }
     }
   });
+
+  // The cooked meal's claim is gone; let the remaining stock flow to the meals
+  // that still need it.
+  await rebalanceReservations(user.id);
 
   revalidatePath(`/plan/${entry.week}`);
   revalidatePath("/plan");

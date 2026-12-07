@@ -2,7 +2,7 @@
 
 import { Plus, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useState, useTransition } from "react";
+import { type FormEvent, useEffect, useState, useTransition } from "react";
 import { addEquipment, removeEquipment } from "@/actions/equipment";
 import type { EquipmentItem } from "@/lib/equipment";
 
@@ -13,25 +13,55 @@ import type { EquipmentItem } from "@/lib/equipment";
 export function EquipmentSection({ items }: { items: readonly EquipmentItem[] }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+  const [list, setList] = useState<EquipmentItem[]>([...items]);
   const [name, setName] = useState("");
   const [quantity, setQuantity] = useState("1");
   const [notes, setNotes] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // The server refresh is the source of truth; the local copy only bridges the
+  // gap between a successful add and the refreshed page.
+  useEffect(() => {
+    setList([...items]);
+  }, [items]);
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+
+    const nextName = name.trim();
+    const nextQuantity = Number(quantity || 1);
+    const nextNotes = notes.trim() === "" ? null : notes.trim();
+
     startTransition(async () => {
       const result = await addEquipment({
-        name,
-        quantity: Number(quantity || 1),
-        notes: notes.trim() === "" ? undefined : notes,
+        name: nextName,
+        quantity: nextQuantity,
+        notes: nextNotes ?? undefined,
       });
       if (result.error) {
         setError(result.error);
         return;
       }
+
+      // Show it immediately; the refresh below replaces this optimistic row
+      // with the database copy (and the real id).
+      setList((current) => {
+        const existing = current.find((item) => item.name === nextName);
+        if (existing) {
+          // Put the changed row at the top until the refresh sorts it back.
+          return [
+            { ...existing, quantity: Math.min(99, existing.quantity + nextQuantity) },
+            ...current.filter((item) => item.id !== existing.id),
+          ];
+        }
+        return [
+          { id: `pending-${Date.now()}`, name: nextName, quantity: nextQuantity, notes: nextNotes },
+          ...current,
+        ];
+      });
+
       setName("");
       setQuantity("1");
       setNotes("");
@@ -43,7 +73,12 @@ export function EquipmentSection({ items }: { items: readonly EquipmentItem[] })
   function remove(item: EquipmentItem) {
     startTransition(async () => {
       const result = await removeEquipment(item.id);
-      setError(result.error ?? null);
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
+      setList((current) => current.filter((entry) => entry.id !== item.id));
+      setError(null);
       setMessage(result.message ?? null);
       router.refresh();
     });
@@ -113,9 +148,9 @@ export function EquipmentSection({ items }: { items: readonly EquipmentItem[] })
         </p>
       )}
 
-      {items.length > 0 ? (
+      {list.length > 0 ? (
         <ul className="mt-3 divide-y divide-neutral-200 overflow-hidden rounded-xl border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
-          {items.map((item) => (
+          {list.map((item) => (
             <li key={item.id} className="flex items-center justify-between gap-3 px-4 py-3">
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium">

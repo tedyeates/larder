@@ -31,6 +31,7 @@ import { ensureCategory } from "@/lib/categories";
 import { listEquipment } from "@/lib/equipment";
 import { getPantryRows } from "@/lib/pantry";
 import { currentWeek, ensurePlan, listLeftovers, loadWeek } from "@/lib/plan";
+import { rebalanceReservations, reservedByIngredient } from "@/lib/reservations";
 import { getOpenList } from "@/lib/shop";
 import { slugify } from "@/lib/slug";
 
@@ -487,6 +488,14 @@ export function buildLarderServer(userId: string): McpServer {
         );
       }
 
+      const reservedElsewhere = await reservedByIngredient(
+        userId,
+        view.entries.map((entry) => entry.id),
+      );
+      for (const [ingredientId, reserved] of reservedElsewhere) {
+        balances.set(ingredientId, Math.max(0, (balances.get(ingredientId) ?? 0) - reserved));
+      }
+
       const shortfalls = diffAgainstPantry(requirements, balances).map((shortfall) => {
         const item = ingredientMap.get(shortfall.ingredientId);
         return {
@@ -512,10 +521,6 @@ export function buildLarderServer(userId: string): McpServer {
     ingredient_id: z.uuid().optional(),
     quantity: z.number().positive().max(1_000_000).optional(),
     unit: z.string().trim().min(1).max(16).optional(),
-    buy_on: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .optional(),
     note: z.string().trim().max(200).optional(),
   });
 
@@ -589,7 +594,6 @@ export function buildLarderServer(userId: string): McpServer {
           quantity: item.quantity ?? pack?.baseSize ?? null,
           unit,
           note: item.note ?? (item.quantity === undefined && pack ? packNote(1, pack) : null),
-          buyOn: item.buy_on ?? null,
         };
       });
 
@@ -612,7 +616,6 @@ export function buildLarderServer(userId: string): McpServer {
           label: row.label,
           quantity: row.quantity,
           unit: row.unit,
-          buy_on: row.buyOn,
         })),
       });
     },
@@ -1120,6 +1123,7 @@ export function buildLarderServer(userId: string): McpServer {
         }
       });
 
+      await rebalanceReservations(userId);
       revalidatePath("/plan");
       revalidatePath(`/plan/${week}`);
 

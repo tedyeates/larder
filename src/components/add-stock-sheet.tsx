@@ -1,10 +1,12 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { type FormEvent, useState, useTransition } from "react";
-import { adjustStock } from "@/actions/stock";
+import { adjustStock, undoStockEntry } from "@/actions/stock";
 import { baseUnitFor, entryUnits, type UnitCode } from "@/domain/units";
 import type { IngredientOption } from "@/lib/catalogue";
 import { IngredientPicker } from "./ingredient-picker";
+import { useToast } from "./toast";
 
 /**
  * Add stock without hunting for the row: pick (or create) an ingredient, then
@@ -18,6 +20,8 @@ export function AddStockSheet({
   ingredients: readonly IngredientOption[];
   onClose: () => void;
 }) {
+  const router = useRouter();
+  const { showToast } = useToast();
   const [catalogue, setCatalogue] = useState<IngredientOption[]>([...ingredients]);
   const [selected, setSelected] = useState<IngredientOption | null>(null);
   const [unit, setUnit] = useState<UnitCode>("g");
@@ -46,7 +50,21 @@ export function AddStockSheet({
         setError(result.error);
         return;
       }
+
+      const entryId = result.entryId;
       onClose();
+      router.refresh();
+      showToast({
+        message: result.message ?? "Added to pantry.",
+        ...(entryId === undefined
+          ? {}
+          : {
+              undo: async () => {
+                await undoStockEntry(entryId);
+                router.refresh();
+              },
+            }),
+      });
     });
   }
 

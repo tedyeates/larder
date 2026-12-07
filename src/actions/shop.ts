@@ -15,12 +15,12 @@ import {
   shoppingLists,
   stockEntries,
 } from "@/db/schema";
-import { isIsoDate, todayIso } from "@/domain/dates";
 import { balance } from "@/domain/ledger";
-import { buyPackFor, packNote, roundUpToPacks } from "@/domain/packs";
-import { diffAgainstPantry, planRequirements } from "@/domain/plan";
+import { buyPackFor, type PackIngredient, packNote, roundUpToPacks } from "@/domain/packs";
+import { diffAgainstPantry, planRequirements, type Shortfall } from "@/domain/plan";
 import { assertUnitCode, baseUnitFor, isUnitCode, toBase, type UnitCode } from "@/domain/units";
 import { auth } from "@/lib/auth/server";
+import { rebalanceReservations, reservedByIngredient } from "@/lib/reservations";
 import { completeShoppingItem, getOpenList } from "@/lib/shop";
 import { completeTickTickTaskForItem, deleteTickTickTaskForItem } from "@/lib/ticktick";
 import { getOrCreateAppUser } from "@/lib/users";
@@ -42,6 +42,79 @@ export interface ShopResult {
 
 const weekInput = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
+/**
+ * Write shortfalls into the open list, rounding to the pack size you actually
+ * buy. Shared by the weekly plan generator and the single-recipe button.
+ */
+async function writeShortfalls(
+  listId: string,
+  shortfalls: readonly Shortfall[],
+  ingredientMap: ReadonlyMap<string, PackIngredient>,
+): Promise<{ written: number; kept: number }> {
+  const db = getDb();
+  let written = 0;
+  let kept = 0;
+
+  for (const shortfall of shortfalls) {
+    const item = ingredientMap.get(shortfall.ingredientId);
+    if (!item) continue;
+
+    // Buy a whole pack, not 437 g of a 500 g bag.
+    const pack = buyPackFor(item);
+    const packs = pack === null ? 0 : roundUpToPacks(shortfall.shortfall, pack.baseSize);
+    const quantity =
+      pack === null
+        ? shortfall.shortfall
+        : Math.round(packs * pack.baseSize * 1_000_000) / 1_000_000;
+    const note = pack === null ? null : packNote(packs, pack);
+
+    const [existing] = await db
+      .select({
+        id: shoppingItems.id,
+        status: shoppingItems.status,
+        quantityLocked: shoppingItems.quantityLocked,
+      })
+      .from(shoppingItems)
+      .where(
+        and(
+          eq(shoppingItems.listId, listId),
+          eq(shoppingItems.ingredientId, item.id),
+          eq(shoppingItems.origin, "generated"),
+        ),
+      )
+      .limit(1);
+
+    if (existing && existing.status === "pending") {
+      // A quantity the human adjusted (a whole pack, say) wins over our sum.
+      if (existing.quantityLocked) {
+        kept += 1;
+        continue;
+      }
+      await db
+        .update(shoppingItems)
+        .set({ quantity, unit: baseUnitFor(item.stockUnit), note })
+        .where(eq(shoppingItems.id, existing.id));
+      written += 1;
+      continue;
+    }
+    if (existing) continue; // bought or removed already: leave it alone
+
+    await db.insert(shoppingItems).values({
+      listId,
+      ingredientId: item.id,
+      label: item.name,
+      quantity,
+      unit: baseUnitFor(item.stockUnit),
+      note,
+      origin: "generated",
+      status: "pending",
+    });
+    written += 1;
+  }
+
+  return { written, kept };
+}
+
 export async function generateShoppingList(week: unknown): Promise<ShopResult> {
   const parsed = weekInput.safeParse(week);
   if (!parsed.success) return { error: "That week doesn't look right." };
@@ -49,6 +122,9 @@ export async function generateShoppingList(week: unknown): Promise<ShopResult> {
   const user = await context();
   if (!user) return { error: "You are signed out." };
   const db = getDb();
+
+  // Make the week's reservations reflect the current pantry before diffing.
+  await rebalanceReservations(user.id);
 
   const planned = await db
     .select({
@@ -170,73 +246,150 @@ export async function generateShoppingList(week: unknown): Promise<ShopResult> {
     );
   }
 
+  // Other weeks' meals have first claim on the stock. This week's own
+  // reservations are the demand being priced, so they are not subtracted.
+  const reservedElsewhere = await reservedByIngredient(
+    user.id,
+    planned.map((row) => row.id),
+  );
+  for (const [ingredientId, reserved] of reservedElsewhere) {
+    balances.set(ingredientId, Math.max(0, (balances.get(ingredientId) ?? 0) - reserved));
+  }
+
   const shortfalls = diffAgainstPantry(requirements, balances);
   if (shortfalls.length === 0) return { message: "The pantry already covers that week." };
 
   const list = await getOpenList(user.id);
-  let written = 0;
-  let kept = 0;
-
-  for (const shortfall of shortfalls) {
-    const item = ingredientMap.get(shortfall.ingredientId);
-    if (!item) continue;
-
-    // Buy a whole pack, not 437 g of a 500 g bag.
-    const pack = buyPackFor(item);
-    const packs = pack === null ? 0 : roundUpToPacks(shortfall.shortfall, pack.baseSize);
-    const quantity =
-      pack === null
-        ? shortfall.shortfall
-        : Math.round(packs * pack.baseSize * 1_000_000) / 1_000_000;
-    const note = pack === null ? null : packNote(packs, pack);
-
-    const [existing] = await db
-      .select({
-        id: shoppingItems.id,
-        status: shoppingItems.status,
-        quantityLocked: shoppingItems.quantityLocked,
-      })
-      .from(shoppingItems)
-      .where(
-        and(
-          eq(shoppingItems.listId, list.id),
-          eq(shoppingItems.ingredientId, item.id),
-          eq(shoppingItems.origin, "generated"),
-        ),
-      )
-      .limit(1);
-
-    if (existing && existing.status === "pending") {
-      // A quantity the human adjusted (a whole pack, say) wins over our sum.
-      if (existing.quantityLocked) {
-        kept += 1;
-        continue;
-      }
-      await db
-        .update(shoppingItems)
-        .set({ quantity, unit: baseUnitFor(item.stockUnit), note })
-        .where(eq(shoppingItems.id, existing.id));
-      written += 1;
-      continue;
-    }
-    if (existing) continue; // bought or removed already: leave it alone
-
-    await db.insert(shoppingItems).values({
-      listId: list.id,
-      ingredientId: item.id,
-      label: item.name,
-      quantity,
-      unit: baseUnitFor(item.stockUnit),
-      note,
-      origin: "generated",
-      status: "pending",
-    });
-    written += 1;
-  }
+  const { written, kept } = await writeShortfalls(list.id, shortfalls, ingredientMap);
 
   revalidatePath("/shop");
   const keptNote = kept === 0 ? "" : ` ${kept} edited amount(s) left as they were.`;
   return { message: `${written} item(s) added to the list.${keptNote}` };
+}
+
+const recipeShopInput = z.object({
+  recipeId: z.uuid(),
+  portions: z.coerce.number().int().min(1).max(48),
+});
+
+/**
+ * Add one recipe's missing ingredients to the open shopping list, scaled to
+ * the portions on screen and diffed against the pantry. Same pack rounding as
+ * the weekly plan so the two paths cannot disagree.
+ */
+export async function addRecipeToShoppingList(raw: unknown): Promise<ShopResult> {
+  const parsed = recipeShopInput.safeParse(raw);
+  if (!parsed.success) return { error: "Pick a recipe and a portion count." };
+
+  const user = await context();
+  if (!user) return { error: "You are signed out." };
+  const db = getDb();
+
+  await rebalanceReservations(user.id);
+
+  const [recipe] = await db
+    .select()
+    .from(recipes)
+    .where(and(eq(recipes.id, parsed.data.recipeId), eq(recipes.userId, user.id)))
+    .limit(1);
+  if (!recipe) return { error: "That recipe is gone." };
+
+  const [lineRows, catalogue, lots] = await Promise.all([
+    db
+      .select({
+        ingredientId: recipeIngredients.ingredientId,
+        quantity: recipeIngredients.quantity,
+        unit: recipeIngredients.unit,
+        optional: recipeIngredients.isOptional,
+        label: recipeIngredients.rawText,
+      })
+      .from(recipeIngredients)
+      .where(eq(recipeIngredients.recipeId, recipe.id))
+      .orderBy(recipeIngredients.sortOrder),
+    db.select().from(ingredients).where(eq(ingredients.userId, user.id)),
+    db.select().from(stockEntries).where(eq(stockEntries.userId, user.id)),
+  ]);
+
+  const ingredientMap = new Map(
+    catalogue.map((item) => [
+      item.id,
+      {
+        id: item.id,
+        name: item.name,
+        stockUnit: item.stockUnit as UnitCode,
+        gramsPer: item.gramsPer ?? undefined,
+        defaultBuySize: item.defaultBuySize,
+        defaultBuyUnit: item.defaultBuyUnit,
+      },
+    ]),
+  );
+
+  const recipeMap = new Map([
+    [
+      recipe.id,
+      {
+        servings: recipe.servings,
+        lines: lineRows.map((line) => ({
+          ingredientId: line.ingredientId,
+          quantity: line.quantity,
+          unit: line.unit !== null && isUnitCode(line.unit) ? line.unit : null,
+          optional: line.optional,
+          label: line.label,
+        })),
+      },
+    ],
+  ]);
+
+  const { requirements } = planRequirements(
+    [{ recipeId: recipe.id, portions: parsed.data.portions, substitutions: new Map() }],
+    recipeMap,
+    ingredientMap,
+  );
+
+  if (requirements.length === 0) {
+    return { error: "No ingredients in this recipe are matched to your catalogue yet." };
+  }
+
+  const balances = new Map<string, number>();
+  for (const ingredientId of ingredientMap.keys()) {
+    balances.set(
+      ingredientId,
+      balance(
+        lots
+          .filter((lot) => lot.ingredientId === ingredientId)
+          .map((lot) => ({
+            id: lot.id,
+            ingredientId: lot.ingredientId,
+            quantity: lot.quantity,
+            acquiredAt: lot.acquiredAt,
+            bestBefore: lot.bestBefore,
+            reason: lot.reason,
+          })),
+      ),
+    );
+  }
+
+  // Meal reservations have first claim: a standalone recipe should top up the
+  // list for anything the pantry cannot cover after those claims.
+  const reserved = await reservedByIngredient(user.id);
+  for (const [ingredientId, quantity] of reserved) {
+    balances.set(ingredientId, Math.max(0, (balances.get(ingredientId) ?? 0) - quantity));
+  }
+
+  const shortfalls = diffAgainstPantry(requirements, balances);
+  if (shortfalls.length === 0) {
+    return { message: "The pantry already covers this recipe." };
+  }
+
+  const list = await getOpenList(user.id);
+  const { written, kept } = await writeShortfalls(list.id, shortfalls, ingredientMap);
+  revalidatePath("/shop");
+
+  const keptNote = kept === 0 ? "" : ` ${kept} edited amount(s) left as they were.`;
+  if (written === 0) {
+    return { message: `Nothing added; the list is already up to date.${keptNote}` };
+  }
+  return { message: `${written} item(s) added from ${recipe.title}.${keptNote}` };
 }
 
 async function shoppingItemForUser(itemId: string, userId: string) {
@@ -316,52 +469,6 @@ export async function updateShoppingItem(itemId: string, input: unknown): Promis
   return { message: `${row.label} set to ${parsed.data.quantity} ${unit}.` };
 }
 
-const scheduleInput = z.object({
-  buyOn: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .nullable(),
-});
-
-/**
- * Move an item between the active list and Scheduled. Scheduling keeps it out
- * of TickTick until the day arrives, because a task for next Saturday is noise
- * in today's shop.
- */
-export async function scheduleShoppingItem(itemId: string, raw: unknown): Promise<ShopResult> {
-  const parsed = scheduleInput.safeParse(raw);
-  if (!parsed.success) return { error: "Pick a valid date." };
-  if (parsed.data.buyOn !== null && !isIsoDate(parsed.data.buyOn)) {
-    return { error: "Pick a valid date." };
-  }
-
-  const user = await context();
-  if (!user) return { error: "You are signed out." };
-
-  const row = await shoppingItemForUser(itemId, user.id);
-  if (!row) return { error: "That item is gone." };
-  if (row.status !== "pending") return { error: "Only unbought items can be scheduled." };
-
-  await getDb()
-    .update(shoppingItems)
-    .set({ buyOn: parsed.data.buyOn })
-    .where(eq(shoppingItems.id, row.id));
-
-  revalidatePath("/shop");
-
-  if (parsed.data.buyOn !== null && parsed.data.buyOn > todayIso()) {
-    // Best effort: don't leave a TickTick task for a future shop.
-    try {
-      await deleteTickTickTaskForItem(user.id, itemId);
-    } catch {
-      // The sync skips scheduled rows; a stray task is caught next time.
-    }
-    return { message: `${row.label} scheduled for ${parsed.data.buyOn}.` };
-  }
-
-  return { message: `${row.label} moved to the active list.` };
-}
-
 export async function tickShoppingItem(itemId: string): Promise<ShopResult> {
   const user = await context();
   if (!user) return { error: "You are signed out." };
@@ -385,11 +492,6 @@ const manualInput = z.object({
   ingredientId: z.uuid().optional(),
   quantity: z.coerce.number().positive().max(1_000_000).optional(),
   unit: z.string().min(1).max(16).optional(),
-  /** Optional day to buy it; future dates wait in Scheduled. */
-  buyOn: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .optional(),
 });
 
 export async function addManualItem(input: unknown): Promise<ShopResult> {
@@ -417,7 +519,6 @@ export async function addManualItem(input: unknown): Promise<ShopResult> {
     label: parsed.data.label,
     quantity: parsed.data.quantity ?? null,
     unit: unit ?? null,
-    buyOn: parsed.data.buyOn ?? null,
     origin: "manual",
     status: "pending",
   });

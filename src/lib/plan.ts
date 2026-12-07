@@ -11,6 +11,7 @@ import {
 } from "@/db/schema";
 import { startOfWeek, todayIso } from "@/domain/dates";
 import type { Slot } from "@/domain/slots";
+import { rebalanceReservations, shortIngredientsByEntry } from "@/lib/reservations";
 
 export { SLOTS, type Slot } from "@/domain/slots";
 
@@ -38,6 +39,8 @@ export interface PlanEntryView {
   readonly substitutions: readonly PlanSubstitutionView[];
   /** Planning instructions carried by the recipe, for agents. */
   readonly aiNotes?: string | null;
+  /** Ingredients this meal needs but could not reserve from the pantry. */
+  readonly shortIngredients: number;
 }
 
 export interface WeekView {
@@ -51,7 +54,15 @@ export function currentWeek(): string {
   return startOfWeek(todayIso());
 }
 
-export async function loadWeek(userId: string, week: string): Promise<WeekView> {
+export async function loadWeek(
+  userId: string,
+  week: string,
+  options: { rebalance?: boolean } = {},
+): Promise<WeekView> {
+  if (options.rebalance !== false) {
+    await rebalanceReservations(userId);
+  }
+
   const db = getDb();
   const [plan] = await db
     .select()
@@ -85,6 +96,7 @@ export async function loadWeek(userId: string, week: string): Promise<WeekView> 
     .orderBy(mealPlanEntries.day, mealPlanEntries.slot, mealPlanEntries.sortOrder);
 
   const entryIds = rows.map((row) => row.id);
+  const shortByEntry = await shortIngredientsByEntry(userId, entryIds);
   const substitutionRows =
     entryIds.length === 0
       ? []
@@ -128,6 +140,7 @@ export async function loadWeek(userId: string, week: string): Promise<WeekView> 
       createdBy: row.createdBy,
       substitutions: byEntry.get(row.id) ?? [],
       aiNotes: row.recipeNotes,
+      shortIngredients: shortByEntry.get(row.id) ?? 0,
     })),
   };
 }
@@ -281,7 +294,7 @@ export async function defaultAddTarget(
   today: string = todayIso(),
 ): Promise<AddTarget> {
   const week = startOfWeek(today);
-  const view = await loadWeek(userId, week);
+  const view = await loadWeek(userId, week, { rebalance: false });
   const taken = new Set(
     view.entries
       .filter((entry) => entry.day === today && entry.status === "planned")

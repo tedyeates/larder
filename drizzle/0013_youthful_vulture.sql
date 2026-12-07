@@ -1,0 +1,1 @@
+ALTER TABLE "shopping_items" DROP COLUMN "buy_on";
