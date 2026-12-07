@@ -375,6 +375,11 @@ export const shoppingItems = pgTable(
     unit: text("unit"),
     note: text("note"),
     /**
+     * @deprecated The Buy on scheduler is gone. The column stays until every
+     * deployment is on the new build, then a follow-up migration drops it.
+     */
+    buyOn: date("buy_on", { mode: "string" }),
+    /**
      * The human has adjusted this amount (a pack of 3 nests, say). Refreshing
      * the list leaves it alone instead of recalculating the shortfall over it.
      */

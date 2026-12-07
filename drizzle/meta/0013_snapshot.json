@@ -1,5 +1,5 @@
 {
-  "id": "2717b763-5c58-44eb-ae4d-7c61fed4c55d",
+  "id": "71895559-479d-47e8-956d-6ab09eeb7088",
   "prevId": "ad26c64c-05aa-46e2-ab42-c3a9a8f00a9d",
   "version": "7",
   "dialect": "postgresql",
@@ -987,6 +987,146 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.plan_reservations": {
+      "name": "plan_reservations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "plan_entry_id": {
+          "name": "plan_entry_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ingredient_id": {
+          "name": "ingredient_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "required": {
+          "name": "required",
+          "type": "numeric(14, 6)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reserved": {
+          "name": "reserved",
+          "type": "numeric(14, 6)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "plan_reservations_entry_ingredient_idx": {
+          "name": "plan_reservations_entry_ingredient_idx",
+          "columns": [
+            {
+              "expression": "plan_entry_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "ingredient_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "plan_reservations_user_ingredient_idx": {
+          "name": "plan_reservations_user_ingredient_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "ingredient_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "plan_reservations_user_id_users_id_fk": {
+          "name": "plan_reservations_user_id_users_id_fk",
+          "tableFrom": "plan_reservations",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "plan_reservations_plan_entry_id_meal_plan_entries_id_fk": {
+          "name": "plan_reservations_plan_entry_id_meal_plan_entries_id_fk",
+          "tableFrom": "plan_reservations",
+          "tableTo": "meal_plan_entries",
+          "columnsFrom": [
+            "plan_entry_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "plan_reservations_ingredient_id_ingredients_id_fk": {
+          "name": "plan_reservations_ingredient_id_ingredients_id_fk",
+          "tableFrom": "plan_reservations",
+          "tableTo": "ingredients",
+          "columnsFrom": [
+            "ingredient_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.plan_substitutions": {
       "name": "plan_substitutions",
       "schema": "",
@@ -1398,6 +1538,12 @@
         "note": {
           "name": "note",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "buy_on": {
+          "name": "buy_on",
+          "type": "date",
           "primaryKey": false,
           "notNull": false
         },
