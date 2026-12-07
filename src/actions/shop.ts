@@ -17,7 +17,7 @@ import {
 } from "@/db/schema";
 import { isIsoDate, todayIso } from "@/domain/dates";
 import { balance } from "@/domain/ledger";
-import { packNote, roundUpToPacks } from "@/domain/packs";
+import { buyPackFor, packNote, roundUpToPacks } from "@/domain/packs";
 import { diffAgainstPantry, planRequirements } from "@/domain/plan";
 import { assertUnitCode, baseUnitFor, isUnitCode, toBase, type UnitCode } from "@/domain/units";
 import { auth } from "@/lib/auth/server";
@@ -41,40 +41,6 @@ export interface ShopResult {
 }
 
 const weekInput = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-
-interface BuyableIngredient {
-  readonly id: string;
-  readonly name: string;
-  readonly stockUnit: UnitCode;
-  readonly gramsPer?: Partial<Record<UnitCode, number>>;
-  readonly defaultBuySize: number | null;
-  readonly defaultBuyUnit: string | null;
-}
-
-/**
- * The default pack converted into the ingredient's stock unit, with the size as
- * typed for the note. Null when there is no usable buy size: the shortfall then
- * stays exact rather than guessing a pack.
- */
-function buyPackFor(
-  item: BuyableIngredient,
-): { readonly baseSize: number; readonly size: number; readonly unit: string } | null {
-  if (item.defaultBuySize === null || item.defaultBuySize <= 0) return null;
-  const unit = item.defaultBuyUnit ?? item.stockUnit;
-  if (!isUnitCode(unit)) return null;
-  try {
-    const baseSize = toBase(item.defaultBuySize, unit, {
-      id: item.id,
-      name: item.name,
-      stockUnit: item.stockUnit,
-      gramsPer: item.gramsPer,
-    });
-    if (!(baseSize > 0)) return null;
-    return { baseSize, size: item.defaultBuySize, unit };
-  } catch {
-    return null;
-  }
-}
 
 export async function generateShoppingList(week: unknown): Promise<ShopResult> {
   const parsed = weekInput.safeParse(week);
