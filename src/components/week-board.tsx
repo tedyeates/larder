@@ -4,7 +4,7 @@ import { ArrowLeftRight, Flame, Trash2, Utensils } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { cookEntry } from "@/actions/cook";
+import { cookEntry, eatEntry } from "@/actions/cook";
 import {
   activatePlan,
   addLeftoverToPlan,
@@ -95,7 +95,7 @@ export function WeekBoard({
   function availableFor(choice: string): number {
     if (choice.startsWith("batch:")) {
       const batch = leftovers.find((item) => `batch:${item.id}` === choice);
-      return batch?.portions ?? 0;
+      return batch?.available ?? 0;
     }
     if (choice.startsWith("planned:")) {
       const cook = plannedCooks.find((item) => `planned:${item.recipeId}` === choice);
@@ -167,10 +167,15 @@ export function WeekBoard({
 
   function cook(entry: PlanEntryView) {
     startTransition(async () => {
-      const result = await cookEntry({
-        entryId: entry.id,
-        eatenNow: entry.kind === "leftover" ? entry.portions : 1,
-      });
+      const result = await cookEntry({ entryId: entry.id });
+      setMessage(result.error ?? result.message ?? null);
+      router.refresh();
+    });
+  }
+
+  function eat(entry: PlanEntryView) {
+    startTransition(async () => {
+      const result = await eatEntry({ entryId: entry.id });
       setMessage(result.error ?? result.message ?? null);
       router.refresh();
     });
@@ -211,14 +216,34 @@ export function WeekBoard({
   function renderEntry(entry: PlanEntryView) {
     const actions: SwipeAction[] = [];
 
-    if (entry.status === "planned" && (entry.kind !== "leftover" || entry.leftoverId !== null)) {
-      actions.push({
-        key: "cook",
-        label: entry.kind === "leftover" ? "Eat" : "Cook",
-        icon: entry.kind === "leftover" ? <Utensils size={15} /> : <Flame size={15} />,
-        onClick: () => cook(entry),
-        tone: "primary",
-      });
+    const primary =
+      entry.status === "planned" && entry.kind === "recipe"
+        ? {
+            key: "cook",
+            label: "Cook",
+            icon: <Flame size={15} />,
+            onClick: () => cook(entry),
+          }
+        : entry.kind === "recipe" && entry.status === "cooked"
+          ? {
+              key: "eat",
+              label: "Eat",
+              icon: <Utensils size={15} />,
+              onClick: () => eat(entry),
+            }
+          : entry.kind === "leftover" &&
+              entry.status === "planned" &&
+              entry.leftoverId !== null
+            ? {
+                key: "eat",
+                label: "Eat",
+                icon: <Utensils size={15} />,
+                onClick: () => eat(entry),
+              }
+            : null;
+
+    if (primary) {
+      actions.push({ ...primary, tone: "primary" });
     }
 
     if (entry.status === "planned" && entry.kind === "recipe" && entry.recipeId !== null) {
@@ -289,6 +314,18 @@ export function WeekBoard({
           )}
           {entry.status !== "planned" && (
             <span className="block text-xs text-neutral-500 capitalize">{entry.status}</span>
+          )}
+
+          {primary && (
+            <button
+              type="button"
+              onClick={primary.onClick}
+              disabled={pending}
+              className="mt-1 flex items-center gap-1.5 rounded-md bg-neutral-900 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50 dark:bg-white dark:text-neutral-900"
+            >
+              {primary.icon}
+              {primary.label}
+            </button>
           )}
         </div>
       </SwipeActions>
@@ -369,6 +406,7 @@ export function WeekBoard({
                       }`}
                     >
                       {batch.portions} portion(s)
+                      {batch.reserved > 0 ? ` · ${batch.reserved} planned` : ""}
                       {batch.bestBefore === null
                         ? ""
                         : ` · ${expired ? "expired" : "use by"} ${batch.bestBefore}`}
@@ -535,7 +573,7 @@ export function WeekBoard({
                     <optgroup label="Already cooked">
                       {leftovers.map((batch) => (
                         <option key={batch.id} value={`batch:${batch.id}`}>
-                          {batch.label} ({batch.portions} left)
+                          {batch.label} ({batch.available} left)
                         </option>
                       ))}
                     </optgroup>

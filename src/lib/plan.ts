@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   ingredients,
@@ -10,7 +10,9 @@ import {
   recipes,
 } from "@/db/schema";
 import { startOfWeek, todayIso } from "@/domain/dates";
+import { availablePortions } from "@/domain/leftovers";
 import type { Slot } from "@/domain/slots";
+import { roundAmount } from "@/domain/units";
 import { rebalanceReservations, shortIngredientsByEntry } from "@/lib/reservations";
 
 export { SLOTS, type Slot } from "@/domain/slots";
@@ -236,28 +238,35 @@ export async function listIngredientOptions(userId: string): Promise<IngredientO
 export interface LeftoverOption {
   readonly id: string;
   readonly label: string;
+  /** The physical batch: what is actually sitting in the fridge. */
   readonly portions: number;
+  /** Portions already promised to planned leftover meals. */
+  readonly reserved: number;
+  /** Portions that can still be added to the plan. */
+  readonly available: number;
   readonly storedAt: string;
   readonly bestBefore: string | null;
   readonly recipeId: string | null;
   readonly cookEventId: string | null;
-  readonly status: "available" | "reserved";
+  readonly status: "available" | "reserved" | "eaten";
 }
 
 /**
- * Batches you can still draw on. `includeReserved` also returns empty batches
- * that a planned meal has already claimed — the cooking list needs those so a
- * cooked dish doesn't vanish once every portion has been earmarked.
+ * Leftover batches. `portions` is the physical count, so the cooking list's
+ * stepper starts at the amount actually cooked and eating a portion lowers it.
+ * Planned leftover meals are a separate claim (`reserved`) that only limits how
+ * many more portions can be planned, not what is in the fridge.
+ *
+ * `includeReserved` also returns full and empty batches — the cooking list needs
+ * those so a cooked dish keeps its stepper even once every portion is spoken for
+ * or eaten.
  */
 export async function listLeftovers(
   userId: string,
   options: { includeReserved?: boolean } = {},
 ): Promise<LeftoverOption[]> {
-  const statuses = options.includeReserved
-    ? inArray(leftovers.status, ["available", "reserved"])
-    : eq(leftovers.status, "available");
-
-  const rows = await getDb()
+  const db = getDb();
+  const rows = await db
     .select({
       id: leftovers.id,
       label: leftovers.label,
@@ -266,16 +275,55 @@ export async function listLeftovers(
       bestBefore: leftovers.bestBefore,
       recipeId: leftovers.recipeId,
       cookEventId: leftovers.cookEventId,
-      status: leftovers.status,
     })
     .from(leftovers)
-    .where(and(eq(leftovers.userId, userId), statuses))
+    .where(and(eq(leftovers.userId, userId), ne(leftovers.status, "discarded")))
     .orderBy(leftovers.storedAt);
 
-  return rows.map((row) => ({
-    ...row,
-    status: row.status === "reserved" ? "reserved" : "available",
-  }));
+  if (rows.length === 0) return [];
+
+  const reservations = await db
+    .select({ leftoverId: mealPlanEntries.leftoverId, portions: mealPlanEntries.portions })
+    .from(mealPlanEntries)
+    .where(
+      and(
+        inArray(
+          mealPlanEntries.leftoverId,
+          rows.map((row) => row.id),
+        ),
+        eq(mealPlanEntries.kind, "leftover"),
+        eq(mealPlanEntries.status, "planned"),
+      ),
+    );
+
+  const reservedByBatch = new Map<string, number>();
+  for (const reservation of reservations) {
+    if (reservation.leftoverId === null) continue;
+    reservedByBatch.set(
+      reservation.leftoverId,
+      roundAmount((reservedByBatch.get(reservation.leftoverId) ?? 0) + reservation.portions),
+    );
+  }
+
+  return rows
+    .map((row) => {
+      const portions = roundAmount(row.portions);
+      const reserved = reservedByBatch.get(row.id) ?? 0;
+      const available = availablePortions(portions, reserved);
+      return {
+        ...row,
+        portions,
+        reserved,
+        available,
+        status:
+          portions <= 0
+            ? ("eaten" as const)
+            : available <= 0
+              ? ("reserved" as const)
+              : ("available" as const),
+      };
+    })
+    .filter((row) => options.includeReserved === true || row.available > 0);
 }
 
 export interface AddTarget {

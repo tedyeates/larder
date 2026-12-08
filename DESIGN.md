@@ -148,18 +148,18 @@ actually cooked survives.
 | `equipment` | user_id, name, quantity, notes; non-food kit, never in the stock ledger |
 
 **Portions are the unit of a meal.** A recipe yields `recipe.servings` portions; a plan entry says
-how many portions to make. Cooking 4 and eating 1 creates 3 leftover portions, which are
-first-class records you can slot into any later breakfast, lunch or dinner.
+how many portions to make. Cooking 4 puts all 4 portions in the fridge; eating 1 leaves 3 leftover
+portions, which are first-class records you can slot into any later breakfast, lunch or dinner.
 
 - A `leftover` entry **never deducts ingredients** — the deduction happened when it was cooked.
-- Assigning a leftover to a slot moves it to `reserved`; eating it moves it to `eaten`. Unassigning
-  returns it to `available`. Discarding it sets `discarded` and writes nothing to the pantry.
+- Adding a leftover to a slot is a claim on the batch, not a second deduction. Eating it takes the
+  portion out of the batch; removing the planned meal releases the claim without touching the count.
+  Discarding a batch sets `discarded` and writes nothing to the pantry.
 - Leftovers carry their own best-before (cooked_at + 3 days), independent of the ingredients.
 - A **planned** leftover (no batch yet) must name a cook already on the plan. One portion of each
   cook is assumed eaten that night, so a 2-portion dinner offers 1 spare; cooking it twice offers 2.
-  Cooking attaches the reservations to the new batch and subtracts them from its availability;
-  eating one consumes the reservation, not a second portion. A planned leftover with no batch cannot
-  be eaten.
+  Cooking saves the whole batch and attaches the reservations to it without shrinking it — eating is
+  what lowers the count. A planned leftover with no batch cannot be eaten.
 - A **swap** belongs to one planned entry, not the recipe. `scaleRecipe()` re-points the matched line
   to the substitute and converts the amount; if the units cannot bridge, the swap is refused. The
   shopping list and cook deduction both honour it.
@@ -226,16 +226,16 @@ Named count units that frequently need to become mass (onion, garlic clove, carr
 ### Cook → deduct → leftovers
 
 1. Open the entry's recipe in cook mode, scale ingredients by `servings / recipe.servings`.
-2. On "Done cooking", ask two numbers: **portions cooked** (default = entry servings) and
-   **portions eaten now** (default 1).
+2. On "Done cooking", save every cooked portion as one leftover batch. Eating the dinner is a
+   separate action, so cooking never silently removes a portion.
 3. Deduct FEFO for the full cooked amount (not just the eaten portion), writing negative `cook`
    entries.
 4. Short stock: show the exact gap, deduct what exists down to zero, record the shortfall on the
    `cook_event`, offer "add missing to list". Dismissing it still records the cook.
 5. Unconvertible or unmatched ingredient lines are excluded and listed as "not tracked" — never
    guessed.
-6. Remainder portions become `leftover` rows, available immediately in the leftover tray and
-   assignable to any future lunch or dinner.
+6. The batch appears immediately in the leftover tray and the cooking list's stepper. Planned
+   leftover meals point at it; eating one lowers the batch by its portions.
 7. A `cooked` entry is terminal. Re-cooking requires an explicit confirmation and writes a new
    `cook_event`.
 
@@ -303,9 +303,9 @@ The reason the phone exists. One screen, no chrome.
   checkmarks persisted so you can put the phone down. Steps with `timer_min` get a start-timer
   button (screen-wake lock).
 - A persistent bottom bar: **Done cooking**.
-- "Done cooking" opens the cook sheet: portions cooked, portions eaten now, shortfall warnings if
-  any, then a deduction summary (`Rice 1.2 kg → 1.0 kg`) and "3 portions of chilli saved as
-  leftovers".
+- "Done cooking" saves every cooked portion as a leftover batch; the plan's **Eat** button (or the
+  cooking list stepper) records portions as they are eaten. There is no separate "eaten now" number
+  at cook time.
 - Cook mode is also reachable straight from a recipe page, independent of the plan.
 
 ### 6.3 Week plan

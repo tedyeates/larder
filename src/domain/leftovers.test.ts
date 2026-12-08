@@ -1,11 +1,30 @@
 import { describe, expect, it } from "vitest";
 import {
+  availablePortions,
   consumePortions,
   DEFAULT_LEFTOVER_DAYS,
   leftoverStatusForPortions,
   leftoverUseBy,
   splitPortions,
 } from "./leftovers";
+
+describe("availablePortions", () => {
+  it("keeps the whole batch when nothing is planned", () => {
+    expect(availablePortions(4, 0)).toBe(4);
+  });
+
+  it("subtracts planned leftover meals from what can still be planned", () => {
+    expect(availablePortions(4, 3)).toBe(1);
+  });
+
+  it("never reports more planned than the batch holds", () => {
+    expect(availablePortions(3, 5)).toBe(0);
+  });
+
+  it("supports half portions", () => {
+    expect(availablePortions(2.5, 1)).toBe(1.5);
+  });
+});
 
 describe("splitPortions", () => {
   it("turns uneaten portions into leftovers", () => {

@@ -13,6 +13,15 @@ import { roundAmount } from "./units";
 /** Cooked food is good for three days unless you say otherwise. */
 export const DEFAULT_LEFTOVER_DAYS = 3;
 
+/**
+ * A batch's physical portions minus what planned leftover meals have claimed.
+ * The planned meals are a promise about the fridge, not a second deduction:
+ * the cooking list still shows the full batch.
+ */
+export function availablePortions(portions: number, reserved: number): number {
+  return roundAmount(Math.max(0, portions - reserved));
+}
+
 export interface CookSplit {
   readonly portionsCooked: number;
   readonly eatenNow: number;

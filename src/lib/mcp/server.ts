@@ -6,7 +6,6 @@ import { getDb } from "@/db";
 import {
   categories,
   ingredients,
-  leftovers,
   mealPlanEntries,
   mealPlans,
   recipeIngredients,
@@ -244,7 +243,8 @@ export function buildLarderServer(userId: string): McpServer {
     "list_leftovers",
     {
       title: "List leftovers",
-      description: "Cooked portions waiting to be eaten, with their use-by date.",
+      description:
+        "Cooked portions in the fridge, their use-by date, and how many are still free to plan (portions = whole batch, available = not already planned).",
       inputSchema: {},
     },
     async () => text(await listLeftovers(userId)),
@@ -1062,39 +1062,10 @@ export function buildLarderServer(userId: string): McpServer {
           .set({ status: "draft", createdBy: "agent", notes: note ?? null })
           .where(eq(mealPlans.id, planId));
 
-        // Replace the slots this draft targets. Restore any leftover batch the
-        // old entries had claimed, then insert every dish for the slot.
+        // Replace the slots this draft targets. Batches are untouched: a
+        // planned leftover meal is a claim on a batch, not a portion taken out
+        // of it — eating is what lowers the batch.
         for (const target of targets.values()) {
-          const replaced = await tx
-            .select({
-              kind: mealPlanEntries.kind,
-              leftoverId: mealPlanEntries.leftoverId,
-              portions: mealPlanEntries.portions,
-            })
-            .from(mealPlanEntries)
-            .where(
-              and(
-                eq(mealPlanEntries.planId, planId),
-                eq(mealPlanEntries.day, target.day),
-                eq(mealPlanEntries.slot, target.slot),
-                eq(mealPlanEntries.status, "planned"),
-              ),
-            );
-
-          for (const row of replaced) {
-            if (row.kind !== "leftover" || row.leftoverId === null) continue;
-            const [batch] = await tx
-              .select({ portions: leftovers.portions })
-              .from(leftovers)
-              .where(eq(leftovers.id, row.leftoverId))
-              .limit(1);
-            if (!batch) continue;
-            await tx
-              .update(leftovers)
-              .set({ portions: batch.portions + row.portions, status: "available" })
-              .where(eq(leftovers.id, row.leftoverId));
-          }
-
           await tx
             .delete(mealPlanEntries)
             .where(
