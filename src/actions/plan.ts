@@ -14,8 +14,13 @@ import {
   recipes,
 } from "@/db/schema";
 import { daysBetween } from "@/domain/dates";
-import { leftoverStatusForPortions } from "@/domain/leftovers";
-import { convertBetweenIngredients, isUnitCode, toBase, type UnitCode } from "@/domain/units";
+import { availablePortions, leftoverStatusForPortions } from "@/domain/leftovers";
+import {
+  convertBetweenIngredients,
+  isUnitCode,
+  toBase,
+  type UnitCode,
+} from "@/domain/units";
 import { auth } from "@/lib/auth/server";
 import { ensurePlan } from "@/lib/plan";
 import { rebalanceReservations } from "@/lib/reservations";
@@ -145,8 +150,23 @@ export async function addLeftoverToPlan(input: unknown): Promise<PlanActionResul
     .where(and(eq(leftovers.id, parsed.data.leftoverId), eq(leftovers.userId, user.id)))
     .limit(1);
   if (!batch) return { error: "That leftover is gone." };
-  if (batch.portions < parsed.data.portions) {
-    return { error: `Only ${batch.portions} portion(s) left.` };
+
+  const reserved = await db
+    .select({ portions: mealPlanEntries.portions })
+    .from(mealPlanEntries)
+    .where(
+      and(
+        eq(mealPlanEntries.leftoverId, batch.id),
+        eq(mealPlanEntries.kind, "leftover"),
+        eq(mealPlanEntries.status, "planned"),
+      ),
+    );
+  const available = availablePortions(
+    batch.portions,
+    reserved.reduce((total, row) => total + row.portions, 0),
+  );
+  if (available < parsed.data.portions) {
+    return { error: `Only ${Math.max(0, available)} portion(s) available.` };
   }
 
   const planId = await ensurePlan(user.id, parsed.data.week);
@@ -185,12 +205,6 @@ export async function addLeftoverToPlan(input: unknown): Promise<PlanActionResul
         sortOrder,
       });
     }
-
-    const remaining = batch.portions - parsed.data.portions;
-    await tx
-      .update(leftovers)
-      .set({ portions: remaining, status: remaining <= 0 ? "reserved" : "available" })
-      .where(eq(leftovers.id, batch.id));
   });
 
   revalidatePath(`/plan/${parsed.data.week}`);
@@ -606,9 +620,6 @@ export async function removePlanEntry(entryId: string): Promise<PlanActionResult
   const [row] = await db
     .select({
       id: mealPlanEntries.id,
-      kind: mealPlanEntries.kind,
-      leftoverId: mealPlanEntries.leftoverId,
-      portions: mealPlanEntries.portions,
       week: mealPlans.weekStart,
     })
     .from(mealPlanEntries)
@@ -617,24 +628,7 @@ export async function removePlanEntry(entryId: string): Promise<PlanActionResult
     .limit(1);
   if (!row) return { error: "That entry is gone." };
 
-  await db.transaction(async (tx) => {
-    if (row.kind === "leftover" && row.leftoverId) {
-      const [batch] = await tx
-        .select({ portions: leftovers.portions, status: leftovers.status })
-        .from(leftovers)
-        .where(eq(leftovers.id, row.leftoverId))
-        .limit(1);
-      // Don't resurrect a batch that was discarded or fully eaten after this
-      // meal was planned against it.
-      if (batch && batch.status !== "discarded" && batch.status !== "eaten") {
-        await tx
-          .update(leftovers)
-          .set({ portions: batch.portions + row.portions, status: "available" })
-          .where(eq(leftovers.id, row.leftoverId));
-      }
-    }
-    await tx.delete(mealPlanEntries).where(eq(mealPlanEntries.id, entryId));
-  });
+  await db.delete(mealPlanEntries).where(eq(mealPlanEntries.id, entryId));
 
   await rebalanceReservations(user.id);
   revalidatePath(`/plan/${row.week}`);

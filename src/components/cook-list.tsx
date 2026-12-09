@@ -47,12 +47,18 @@ function LeftoverStepper({
               ? `Use by ${batch.bestBefore} — past its date`
               : `Use by ${batch.bestBefore}`}
         </p>
+        {batch.reserved > 0 && (
+          <p className="text-xs text-neutral-500">
+            {batch.reserved} planned for later meals
+            {batch.available > 0 ? ` · ${batch.available} free` : ""}
+          </p>
+        )}
       </div>
       <div className="flex shrink-0 items-center gap-2">
         <button
           type="button"
           aria-label="One portion less"
-          onClick={() => onAdjust(batch.portions - 1)}
+          onClick={() => onAdjust(Math.max(0, batch.portions - 1))}
           disabled={pending || batch.portions <= 0}
           className="grid h-9 w-9 place-items-center rounded-full border border-neutral-300 disabled:opacity-40 dark:border-neutral-700"
         >
@@ -107,7 +113,7 @@ export function CookList({
 
   function markCooked(entry: PlanEntryView) {
     startTransition(async () => {
-      const result = await cookEntry({ entryId: entry.id, eatenNow: 0 });
+      const result = await cookEntry({ entryId: entry.id });
       setMessage(result.error ?? result.message ?? null);
       router.refresh();
     });
