@@ -2,7 +2,6 @@
 
 import { Check, Minus, Plus, Utensils } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { cookEntry } from "@/actions/cook";
 import { setLeftoverPortions } from "@/actions/plan";
@@ -88,7 +87,6 @@ export function CookList({
   batches: readonly LeftoverOption[];
   today: string;
 }) {
-  const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [message, setMessage] = useState<string | null>(null);
 
@@ -105,11 +103,13 @@ export function CookList({
     return batches.find((batch) => batch.cookEventId === entry.cookEventId);
   }
 
+  // cookEntry revalidates /plan/[week], and Next 16 renders the refreshed
+  // current route in the action response. A follow-up router.refresh() races
+  // that seeded navigation and can leave the router on a 404 until a reload.
   function markCooked(entry: PlanEntryView) {
     startTransition(async () => {
       const result = await cookEntry({ entryId: entry.id, eatenNow: 0 });
       setMessage(result.error ?? result.message ?? null);
-      router.refresh();
     });
   }
 
@@ -117,7 +117,6 @@ export function CookList({
     startTransition(async () => {
       const result = await setLeftoverPortions({ leftoverId: batch.id, portions });
       setMessage(result.error ?? result.message ?? null);
-      router.refresh();
     });
   }
 

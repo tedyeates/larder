@@ -165,6 +165,8 @@ export function WeekBoard({
     });
   }
 
+  // cookEntry revalidates the plan pages, and the action response carries the
+  // re-rendered route; refreshing again on the client races it into a 404.
   function cook(entry: PlanEntryView) {
     startTransition(async () => {
       const result = await cookEntry({
@@ -172,7 +174,6 @@ export function WeekBoard({
         eatenNow: entry.kind === "leftover" ? entry.portions : 1,
       });
       setMessage(result.error ?? result.message ?? null);
-      router.refresh();
     });
   }
 
