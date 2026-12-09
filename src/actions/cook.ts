@@ -61,7 +61,6 @@ export async function cookEntry(input: unknown): Promise<CookResult> {
       leftoverId: mealPlanEntries.leftoverId,
       portions: mealPlanEntries.portions,
       status: mealPlanEntries.status,
-      week: mealPlans.weekStart,
     })
     .from(mealPlanEntries)
     .innerJoin(mealPlans, eq(mealPlanEntries.planId, mealPlans.id))
@@ -102,8 +101,8 @@ export async function cookEntry(input: unknown): Promise<CookResult> {
         .where(eq(leftovers.id, leftoverId));
     });
 
-    revalidatePath(`/plan/${entry.week}`);
-    revalidatePath("/plan");
+    revalidatePath("/plan/[week]", "page");
+    revalidatePath("/pantry");
     return { message: "Eaten. Nothing came out of the pantry." };
   }
 
@@ -307,8 +306,9 @@ export async function cookEntry(input: unknown): Promise<CookResult> {
   // that still need it.
   await rebalanceReservations(user.id);
 
-  revalidatePath(`/plan/${entry.week}`);
-  revalidatePath("/plan");
+  // Revalidate every plan week, not just the one being viewed. Cooking moves
+  // leftovers into future weeks, so their pages are stale too.
+  revalidatePath("/plan/[week]", "page");
   revalidatePath("/pantry");
 
   const leftoverNote =
