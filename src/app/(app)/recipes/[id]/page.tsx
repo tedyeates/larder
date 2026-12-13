@@ -80,9 +80,9 @@ export default async function RecipePage({
       </Link>
 
       <header className="mt-3 mb-6 space-y-2">
-        <div className="flex items-start justify-between gap-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
           <h1 className="text-3xl font-semibold tracking-tight text-balance">{recipe.title}</h1>
-          <div className="flex shrink-0 flex-wrap items-start justify-end gap-2">
+          <div className="flex flex-wrap items-start gap-2 sm:shrink-0 sm:justify-end">
             <PlanRecipeButton recipeId={recipe.id} servings={portions} target={target} />
             <AddRecipeToShopButton recipeId={recipe.id} portions={portions} />
             <Link
