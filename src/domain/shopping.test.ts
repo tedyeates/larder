@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sortShoppingList } from "./shopping";
+import { groupByAisle, sortShoppingList } from "./shopping";
 
 const row = (label: string, shop: number | null, aisle: number | null) => ({
   label,
@@ -40,5 +40,43 @@ describe("sortShoppingList", () => {
       "Apples",
       "Zucchini",
     ]);
+  });
+});
+
+const aisleRow = (
+  label: string,
+  shopId: string | null,
+  shopName: string | null,
+  aisleId: string | null,
+  aisleName: string | null,
+) => ({ label, shopId, shopName, aisleId, aisleName });
+
+describe("groupByAisle", () => {
+  it("splits a selected shop into aisle sections", () => {
+    const rows = [
+      aisleRow("Bananas", "lidl", "Lidl", "fruit", "Fruit & Veg"),
+      aisleRow("Broccoli", "lidl", "Lidl", "fruit", "Fruit & Veg"),
+      aisleRow("Bread", "lidl", "Lidl", "bakery", "Bakery"),
+    ];
+    expect(groupByAisle(rows, false).map((group) => [group.label, group.rows.length])).toEqual([
+      ["Fruit & Veg", 2],
+      ["Bakery", 1],
+    ]);
+  });
+
+  it("keeps the shop name in the heading for the all-shops view", () => {
+    const rows = [
+      aisleRow("Bananas", "lidl", "Lidl", "fruit", "Fruit & Veg"),
+      aisleRow("Udon", "asian", "Asian Supermarket", "noodles", "Noodles & Rice"),
+    ];
+    expect(groupByAisle(rows, true).map((group) => group.label)).toEqual([
+      "Lidl · Fruit & Veg",
+      "Asian Supermarket · Noodles & Rice",
+    ]);
+  });
+
+  it("puts unassigned items in a No aisle section", () => {
+    const rows = [aisleRow("Cake tin", null, null, null, null)];
+    expect(groupByAisle(rows, false).map((group) => group.label)).toEqual(["No aisle"]);
   });
 });

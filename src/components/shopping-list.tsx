@@ -10,7 +10,7 @@ import {
   tickShoppingItem,
   updateShoppingItem,
 } from "@/actions/shop";
-import { sortShoppingList } from "@/domain/shopping";
+import { groupByAisle, sortShoppingList } from "@/domain/shopping";
 import { baseUnitFor, entryUnits, isUnitCode, type UnitCode } from "@/domain/units";
 import type { IngredientOption } from "@/lib/catalogue";
 import type { ShoppingRow } from "@/lib/shop";
@@ -208,6 +208,7 @@ export function ShoppingList({
   const orderedRows = sortShoppingList(scopedRows, selectedShopId);
   const pendingRows = orderedRows.filter((row) => row.status === "pending");
   const doneRows = orderedRows.filter((row) => row.status === "ticked");
+  const pendingGroups = groupByAisle(pendingRows, selectedShopId === null);
 
   function renderRow(row: ShoppingRow) {
     const body = (
@@ -292,7 +293,9 @@ export function ShoppingList({
               {row.note === null ? "" : ` · ${row.note}`}
               {row.origin === "generated" ? " · from plan" : ""}
               {row.quantityLocked ? " · edited" : ""}
-              {` · ${row.shopName ?? "No shop"}${row.aisleName === null ? "" : ` / ${row.aisleName}`}`}
+              {row.status === "ticked"
+                ? ` · ${row.shopName ?? "No shop"}${row.aisleName === null ? "" : ` / ${row.aisleName}`}`
+                : ""}
             </p>
           )}
         </div>
@@ -444,21 +447,31 @@ export function ShoppingList({
             : `Nothing to buy at ${selectedShop?.name ?? "that shop"} right now.`}
         </p>
       ) : (
-        <div className="space-y-4">
-          {pendingRows.length > 0 && (
-            <ul className="divide-y divide-neutral-200 overflow-hidden rounded-xl border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
-              {pendingRows.map((row) => (
-                <li key={row.id}>{renderRow(row)}</li>
-              ))}
-            </ul>
-          )}
+        <div className="space-y-5">
+          {pendingGroups.map((group) => (
+            <section key={group.key} className="space-y-1">
+              <h2 className="px-1 text-xs font-medium tracking-wide text-neutral-500 uppercase">
+                {group.label}
+              </h2>
+              <ul className="divide-y divide-neutral-200 overflow-hidden rounded-xl border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
+                {group.rows.map((row) => (
+                  <li key={row.id}>{renderRow(row)}</li>
+                ))}
+              </ul>
+            </section>
+          ))}
 
           {doneRows.length > 0 && (
-            <ul className="divide-y divide-neutral-200 overflow-hidden rounded-xl border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
-              {doneRows.map((row) => (
-                <li key={row.id}>{renderRow(row)}</li>
-              ))}
-            </ul>
+            <section className="space-y-1">
+              <h2 className="px-1 text-xs font-medium tracking-wide text-neutral-500 uppercase">
+                Bought
+              </h2>
+              <ul className="divide-y divide-neutral-200 overflow-hidden rounded-xl border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
+                {doneRows.map((row) => (
+                  <li key={row.id}>{renderRow(row)}</li>
+                ))}
+              </ul>
+            </section>
           )}
         </div>
       )}
