@@ -55,49 +55,71 @@ async function writeShortfalls(
   let written = 0;
   let kept = 0;
 
+  // The open list is part of the coverage. Only pending rows count: a ticked
+  // row has already become pantry stock, and a removed row is not on the list.
+  const pending = await db
+    .select({
+      id: shoppingItems.id,
+      ingredientId: shoppingItems.ingredientId,
+      quantity: shoppingItems.quantity,
+      unit: shoppingItems.unit,
+      quantityLocked: shoppingItems.quantityLocked,
+      origin: shoppingItems.origin,
+    })
+    .from(shoppingItems)
+    .where(and(eq(shoppingItems.listId, listId), eq(shoppingItems.status, "pending")));
+
+  type PendingRow = (typeof pending)[number] & { baseQuantity: number };
+  const byIngredient = new Map<string, PendingRow[]>();
+  for (const row of pending) {
+    if (row.ingredientId === null || row.quantity === null || row.unit === null) continue;
+    const item = ingredientMap.get(row.ingredientId);
+    if (!item || !isUnitCode(row.unit)) continue;
+
+    let baseQuantity: number;
+    try {
+      baseQuantity = toBase(row.quantity, row.unit, item);
+    } catch {
+      continue;
+    }
+
+    const rows = byIngredient.get(row.ingredientId) ?? [];
+    rows.push({ ...row, baseQuantity });
+    byIngredient.set(row.ingredientId, rows);
+  }
+
   for (const shortfall of shortfalls) {
     const item = ingredientMap.get(shortfall.ingredientId);
     if (!item) continue;
 
+    const listed = byIngredient.get(item.id) ?? [];
+    const listedAmount = listed.reduce((total, row) => total + row.baseQuantity, 0);
+    const stillNeeded = shortfall.shortfall - listedAmount;
+
+    if (listed.some((row) => row.origin === "generated" && row.quantityLocked)) {
+      // A quantity the human adjusted (a whole pack, say) wins over our sum.
+      kept += 1;
+    }
+    if (stillNeeded <= 0) continue;
+
+    const generated = listed.find((row) => row.origin === "generated" && !row.quantityLocked);
+
     // Buy a whole pack, not 437 g of a 500 g bag.
     const pack = buyPackFor(item);
-    const packs = pack === null ? 0 : roundUpToPacks(shortfall.shortfall, pack.baseSize);
+    const target = generated === undefined ? stillNeeded : generated.baseQuantity + stillNeeded;
+    const packs = pack === null ? 0 : roundUpToPacks(target, pack.baseSize);
     const quantity =
-      pack === null
-        ? shortfall.shortfall
-        : Math.round(packs * pack.baseSize * 1_000_000) / 1_000_000;
+      pack === null ? target : Math.round(packs * pack.baseSize * 1_000_000) / 1_000_000;
     const note = pack === null ? null : packNote(packs, pack);
 
-    const [existing] = await db
-      .select({
-        id: shoppingItems.id,
-        status: shoppingItems.status,
-        quantityLocked: shoppingItems.quantityLocked,
-      })
-      .from(shoppingItems)
-      .where(
-        and(
-          eq(shoppingItems.listId, listId),
-          eq(shoppingItems.ingredientId, item.id),
-          eq(shoppingItems.origin, "generated"),
-        ),
-      )
-      .limit(1);
-
-    if (existing && existing.status === "pending") {
-      // A quantity the human adjusted (a whole pack, say) wins over our sum.
-      if (existing.quantityLocked) {
-        kept += 1;
-        continue;
-      }
+    if (generated !== undefined) {
       await db
         .update(shoppingItems)
         .set({ quantity, unit: baseUnitFor(item.stockUnit), note })
-        .where(eq(shoppingItems.id, existing.id));
+        .where(eq(shoppingItems.id, generated.id));
       written += 1;
       continue;
     }
-    if (existing) continue; // bought or removed already: leave it alone
 
     await db.insert(shoppingItems).values({
       listId,

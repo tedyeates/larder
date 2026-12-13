@@ -219,9 +219,11 @@ Named count units that frequently need to become mass (onion, garlic clove, carr
 3. Sum requirements per ingredient, scaled by each entry's portions, converted to the pantry unit.
 4. Subtract current pantry balance. Positive remainder = shortfall.
 5. Write shortfall rows as `pending`, `origin = generated`.
-6. "Refresh list" appends only what is *still* missing, never duplicates, never resurrects items you
-   removed. `manual` items are never touched, and a generated item whose amount the human edited is
-   left alone (packs don't divide evenly).
+6. "Generate shopping list" re-diffs the plan against the pantry and the pending rows already on the
+   open list, then adds only the remainder. Ticked rows are not subtracted again: ticking already
+   wrote the purchase into the pantry. Removed rows are not on the list, so a fresh generate can add
+   them again. Manual items count toward coverage but are never edited, and a generated item whose
+   amount the human edited is left alone (packs don't divide evenly).
 
 ### Cook → deduct → leftovers
 
