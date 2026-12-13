@@ -57,7 +57,7 @@ post-deploy checklist.
 
 ## Agents
 
-Larder exposes a **read-only** MCP server at `/api/mcp`, authenticated with a single bearer token
+Larder exposes an MCP server at `/api/mcp`, authenticated with a single bearer token
 (`LARDER_MCP_TOKEN`). It is stateless and returns JSON, so it survives serverless hosting.
 
 - Setup page (signed in): `/agent-setup` — a copyable prompt that installs the skill, wires the MCP
@@ -66,9 +66,10 @@ Larder exposes a **read-only** MCP server at `/api/mcp`, authenticated with a si
 - Machine-readable setup notes: `/prompts/agent-setup.md`
 
 Tools: `list_pantry`, `expiring_soon`, `list_leftovers`, `get_week_plan`, `search_recipes`,
-`get_recipe`, `propose_shopping_list`, `list_ingredients`, `create_ingredient`, `create_recipe`, and
-`create_meal_plan` (which only writes a **draft** the human activates). Cooking, ticking shopping
-items and stock adjustments are human actions only.
+`get_recipe`, `propose_shopping_list`, `list_ingredients`, `create_ingredient`, `create_recipe`,
+`create_meal_plan` and `delete_meal_plan_entries` (both limited to **drafts** the human activates;
+deletes only touch the agent's own planned rows). Cooking, ticking shopping items and stock
+adjustments are human actions only.
 
 ## Rules the code enforces
 

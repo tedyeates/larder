@@ -45,7 +45,9 @@ action to the human.
    expiring items each meal consumes. If a note calls for a side, include both
    dishes in the same day and slot.
 8. Submit it with `create_meal_plan`. It lands as a **draft**; tell the human to
-   activate or discard it in the Plan tab. Never claim it is live.
+   activate or discard it in the Plan tab. Never claim it is live. If you need to
+   correct a draft, read it back with `get_week_plan` and remove extra rows with
+   `delete_meal_plan_entries`; never rewrite an active or cooked week.
 9. `propose_shopping_list` — show what still needs buying. It writes nothing.
 10. `add_shopping_items` — only for extras outside the plan's ingredient
     shortfalls (for example baking parchment or a missing tin). The human still
@@ -53,6 +55,16 @@ action to the human.
 
 Planned leftovers are allowed: `kind: "leftover"` with a `recipe_id` and no batch
 is an intent to eat something you have not cooked yet. It deducts nothing.
+
+## Correcting a draft
+
+`create_meal_plan` replaces only the day/slot targets you name, so a partial
+rewrite can leave old rows in place. Read the draft with `get_week_plan` — it
+returns each `entry_id`, its `status` and who created it — then call
+`delete_meal_plan_entries` with the ids that should go. The tool works only while
+the week is a **draft**, and only on agent-created rows that are still planned.
+Active plans, cooked rows and entries the human added are protected. After
+deleting, read the week back before asking the human to activate it.
 
 ## When the library has nothing suitable
 

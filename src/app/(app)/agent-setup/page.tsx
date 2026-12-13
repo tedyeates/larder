@@ -49,8 +49,8 @@ The full setup notes are at ${base}/prompts/agent-setup.md`;
       <header>
         <h1 className="text-2xl font-semibold tracking-tight">Connect an agent</h1>
         <p className="text-sm text-neutral-500">
-          Larder exposes a read-only MCP server. Give an agent this prompt and it will install the
-          skill, wire the server, and check the connection.
+          Larder exposes an MCP server. Give an agent this prompt and it will install the skill,
+          wire the server, and check the connection.
         </p>
       </header>
 
@@ -78,6 +78,10 @@ The full setup notes are at ${base}/prompts/agent-setup.md`;
           <li>
             <code>create_meal_plan</code> — writes a <strong>draft</strong> you activate in the Plan
             tab
+          </li>
+          <li>
+            <code>delete_meal_plan_entries</code> — removes the agent&apos;s own planned rows from a
+            draft; active and cooked weeks stay read-only
           </li>
           <li>
             <code>list_ingredients</code>, <code>create_ingredient</code>,{" "}

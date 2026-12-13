@@ -357,19 +357,20 @@ A dismissible strip at the top of the plan, and a full list under Recipes → Le
 
 ## 7. AI seam (M2)
 
-**Status:** the read-only half is live, plus a draft writer. `/api/mcp` speaks stateless Streamable
+**Status:** the read-only half is live, plus draft planning. `/api/mcp` speaks stateless Streamable
 HTTP with JSON responses, authenticated by a single `LARDER_MCP_TOKEN` bearer token (rotate the env
 var to revoke). The served skill and setup prompt are public documents; the MCP endpoint
 authenticates itself and is listed as public in `src/proxy.ts`.
 
 Tools shipped: `list_pantry`, `expiring_soon`, `list_leftovers`, `get_week_plan`, `search_recipes`,
 `get_recipe`, `propose_shopping_list`, `list_ingredients`, `create_ingredient`, `create_recipe`,
-`create_meal_plan`. Recipe writes are validated against the catalogue and refuse unconvertible
-units rather than guessing; the agent is instructed to present an online recipe, with its source,
-and wait for approval before calling `create_recipe`. Plans are written only as drafts
-(`meal_plans.status = 'draft'`, entries marked `created_by = 'agent'`); the Plan tab shows a banner
-to activate or discard, and discard removes only agent entries. Cooking and stock changes stay
-human-only.
+`create_meal_plan`, `delete_meal_plan_entries`. Recipe writes are validated against the catalogue
+and refuse unconvertible units rather than guessing; the agent is instructed to present an online
+recipe, with its source, and wait for approval before calling `create_recipe`. Plans are written
+only as drafts (`meal_plans.status = 'draft'`, entries marked `created_by = 'agent'`); the Plan tab
+shows a banner to activate or discard, and discard removes only agent entries. An agent may revise
+a draft by deleting its own planned rows, but active and cooked weeks stay read-only. Cooking and
+stock changes stay human-only.
 
 The agent on-boarding mirrors Neon's pattern: `/agent-setup` renders copyable prompts (with the
 token), `/prompts/agent-setup.md` is a public machine-readable version, and
@@ -394,17 +395,17 @@ unit checks. Step timers and read-aloud use the browser and work with no model c
 | `list_pantry` | balances, units, earliest best_before, days left, status; optional query filter |
 | `expiring_soon` | ingredients by urgency, with amounts |
 | `list_leftovers` | available portions, dish, cooked date, use-by |
-| `get_week_plan` | entries for a week, kinds, statuses, portions |
+| `get_week_plan` | entries for a week with `entry_id`, kinds, statuses, portions and creator |
 | `search_recipes` | by text, tags, time, "uses these ingredients" |
 | `get_recipe` | full structured recipe incl. unmatched lines |
-| `import_recipe` | URL → server fetches, reads JSON-LD, parses lines, resolves ingredients, returns a **draft**; never saves without `create_recipe` |
 | `create_recipe` | validated write, rejects unresolvable units |
-| `create_meal_plan` | week + entries → **draft** plan; rejects missing recipes, validates day/slot |
-| `update_meal_plan` | edits a draft |
+| `create_meal_plan` | week + entries → **draft** plan; replaces only the day/slot targets named, validates recipes and days |
+| `delete_meal_plan_entries` | removes agent-created planned rows from a **draft**; active, cooked and human-added rows are protected |
 | `propose_shopping_list` | diff plan vs pantry, returns proposed rows; writes only when asked |
 
-Deliberately absent: `cook_meal`, `tick_item`, `adjust_stock`, `delete_*`. An agent may plan; the
-human confirms consumption. Destructive or irreversible operations are not exposed over MCP.
+Deliberately absent: `cook_meal`, `tick_item`, `adjust_stock`, and unrestricted deletes. The only
+delete is a draft plan row the agent created itself. An agent may plan; the human confirms
+consumption. Destructive or irreversible operations are not exposed over MCP.
 
 ### Instructions the agent pulls
 

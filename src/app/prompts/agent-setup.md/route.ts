@@ -78,6 +78,7 @@ get 401, the token is wrong. If you get 503, the server has no token configured.
 - \`update_recipe({ recipe_id, title?, servings?, steps?, ai_notes?, ingredients? })\` — edit a recipe; passing \`ingredients\` replaces every line
 - \`update_recipe_notes({ recipe_id, ai_notes })\` — planning notes for an existing recipe
 - \`create_meal_plan({ week_start, note?, entries[] })\` — saves a **draft**; a day/slot may hold more than one dish
+- \`delete_meal_plan_entries({ week_start?, entry_ids[] })\` — removes agent-created rows from a **draft** plan; get \`entry_id\` values from \`get_week_plan\`
 
 Sourcing from the web: if the library has nothing suitable, find a recipe,
 present it with its source link, and only save it once the human agrees. Resolve
@@ -86,7 +87,11 @@ each line with \`list_ingredients\`, create genuinely new items, then call
 
 \`create_meal_plan\` stores a draft that the human must activate in the Plan tab;
 until then it affects neither shopping nor cooking. An entry with
-\`kind: "leftover"\` is a planned leftover: it deducts nothing.
+\`kind: "leftover"\` is a planned leftover: it deducts nothing. \`create_meal_plan\`
+replaces only the day/slot targets it names, so to correct a draft use
+\`get_week_plan\` then \`delete_meal_plan_entries\` for the extra rows. Only
+agent-created planned rows in a draft can be deleted; active and cooked weeks are
+read-only.
 
 Cooking, ticking shopping items, and stock adjustments remain human actions.
 The agent may add extras to the shopping list, but the human confirms the shop.

@@ -1,11 +1,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getDb } from "@/db";
 import {
   categories,
   ingredients,
+  leftovers,
   mealPlanEntries,
   mealPlans,
   recipeIngredients,
@@ -50,7 +51,11 @@ Rules that matter:
 - Leftovers are already-cooked portions: assigning one to a meal deducts nothing.
 - Prefer stock that is close to its best-before date.
 - You may propose a week with create_meal_plan. It is saved as a draft: the human
-  must activate it before it affects shopping or cooking.
+  must activate it before it affects shopping or cooking. create_meal_plan
+  replaces only the day/slot targets you name; to fix an existing draft, read it
+  with get_week_plan and remove extra rows with delete_meal_plan_entries. Only
+  agent-created planned rows in a draft can be deleted; active and cooked weeks
+  are read-only.
 - When the library has nothing suitable, source a recipe from the web, present it
   with its source link, and only save it after the human agrees. Resolve ingredient
   names with list_ingredients first; create_ingredient for anything genuinely new.
@@ -254,7 +259,8 @@ export function buildLarderServer(userId: string): McpServer {
     "get_week_plan",
     {
       title: "Get week plan",
-      description: "The meals planned for a week (Monday-anchored). Defaults to this week.",
+      description:
+        "The meals planned for a week (Monday-anchored), including each entry_id, status and creator. Defaults to this week.",
       inputSchema: {
         week_start: z
           .string()
@@ -268,13 +274,17 @@ export function buildLarderServer(userId: string): McpServer {
       const view = await loadWeek(userId, week);
       return text({
         week,
+        plan_id: view.planId,
+        status: view.status,
         entries: view.entries.map((entry) => ({
+          entry_id: entry.id,
           day: entry.day,
           slot: entry.slot,
           kind: entry.kind,
           title: entry.title,
           portions: entry.portions,
           status: entry.status,
+          created_by: entry.createdBy,
           substitutions: entry.substitutions.map((substitution) => ({
             ingredient_id: substitution.ingredientId,
             substitute_id: substitution.substituteId,
@@ -998,7 +1008,7 @@ export function buildLarderServer(userId: string): McpServer {
     {
       title: "Create a draft meal plan",
       description:
-        "Propose meals for a week. Saved as a DRAFT: it does not affect shopping or cooking until the human activates it. A day and slot may hold more than one dish (a main and a side); the slots you target are replaced, other slots are left alone.",
+        "Propose meals for a week. Saved as a DRAFT: it does not affect shopping or cooking until the human activates it. A day and slot may hold more than one dish (a main and a side); the slots you target are replaced, other slots are left alone. To remove extra rows from an existing draft without retargeting a whole slot, call get_week_plan and delete_meal_plan_entries.",
       inputSchema: {
         week_start: z
           .string()
@@ -1103,6 +1113,133 @@ export function buildLarderServer(userId: string): McpServer {
         status: "draft",
         entries_written: entries.length,
         next: "Ask the human to open the Plan tab and activate or discard the draft.",
+      });
+    },
+  );
+
+  server.registerTool(
+    "delete_meal_plan_entries",
+    {
+      title: "Delete draft meal plan entries",
+      description:
+        "Remove specific rows from a DRAFT week plan. Only agent-created, still-planned entries can be deleted; active plans, cooked rows and entries the human added are protected. Call get_week_plan first and pass the entry_id values. This deletes exactly those rows and leaves the rest of the draft intact.",
+      inputSchema: {
+        week_start: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/)
+          .optional()
+          .describe("Monday of the week; defaults to this week"),
+        entry_ids: z
+          .array(z.uuid())
+          .min(1)
+          .max(42)
+          .describe("entry_id values returned by get_week_plan"),
+      },
+    },
+    async ({ week_start, entry_ids }) => {
+      const week = week_start ?? currentWeek();
+      const ids = [...new Set(entry_ids)];
+      const db = getDb();
+
+      const [plan] = await db
+        .select({ id: mealPlans.id, status: mealPlans.status })
+        .from(mealPlans)
+        .where(and(eq(mealPlans.userId, userId), eq(mealPlans.weekStart, week)))
+        .limit(1);
+      if (!plan) return text({ error: `There is no plan for ${week}.` });
+      if (plan.status !== "draft") {
+        return text({
+          error: `The week ${week} is ${plan.status}, not a draft. Only a draft plan can be edited by an agent; ask the human to make the change in the Plan tab.`,
+        });
+      }
+
+      const rows = await db
+        .select({
+          id: mealPlanEntries.id,
+          day: mealPlanEntries.day,
+          slot: mealPlanEntries.slot,
+          portions: mealPlanEntries.portions,
+          status: mealPlanEntries.status,
+          createdBy: mealPlanEntries.createdBy,
+          recipeTitle: recipes.title,
+          leftoverLabel: leftovers.label,
+        })
+        .from(mealPlanEntries)
+        .leftJoin(recipes, eq(mealPlanEntries.recipeId, recipes.id))
+        .leftJoin(leftovers, eq(mealPlanEntries.leftoverId, leftovers.id))
+        .where(and(eq(mealPlanEntries.planId, plan.id), inArray(mealPlanEntries.id, ids)));
+
+      const found = new Set(rows.map((row) => row.id));
+      const missing = ids.filter((id) => !found.has(id));
+      if (missing.length > 0) {
+        return text({
+          error: "Nothing was deleted: some entry ids are not in this week's plan.",
+          missing_entry_ids: missing,
+        });
+      }
+
+      const protectedRows = rows.filter(
+        (row) => row.status !== "planned" || row.createdBy !== "agent",
+      );
+      if (protectedRows.length > 0) {
+        return text({
+          error: "Nothing was deleted: agents may only remove their own planned rows from a draft.",
+          protected_entries: protectedRows.map((row) => ({
+            entry_id: row.id,
+            day: row.day,
+            slot: row.slot,
+            status: row.status,
+            created_by: row.createdBy,
+          })),
+        });
+      }
+
+      const deleted = await db.transaction(async (tx) => {
+        // Re-check under a row lock: activating the plan while this request is
+        // in flight must win, so an active week never loses rows.
+        const [current] = await tx
+          .select({ status: mealPlans.status })
+          .from(mealPlans)
+          .where(eq(mealPlans.id, plan.id))
+          .for("update")
+          .limit(1);
+        if (current?.status !== "draft") return false;
+
+        await tx
+          .delete(mealPlanEntries)
+          .where(
+            and(
+              eq(mealPlanEntries.planId, plan.id),
+              inArray(mealPlanEntries.id, ids),
+              eq(mealPlanEntries.createdBy, "agent"),
+              eq(mealPlanEntries.status, "planned"),
+            ),
+          );
+        return true;
+      });
+
+      if (!deleted) {
+        return text({
+          error: "Nothing was deleted: the plan was no longer a draft.",
+        });
+      }
+
+      await rebalanceReservations(userId);
+      revalidatePath(`/plan/${week}`);
+      revalidatePath("/plan");
+
+      return text({
+        week,
+        status: "draft",
+        deleted: rows.map((row) => ({
+          entry_id: row.id,
+          day: row.day,
+          slot: row.slot,
+          title: row.recipeTitle ?? row.leftoverLabel ?? "Meal",
+          portions: row.portions,
+        })),
+        deleted_count: rows.length,
+        next: "The draft is still a draft. Read it back with get_week_plan, then ask the human to activate it.",
       });
     },
   );
