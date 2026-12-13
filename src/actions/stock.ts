@@ -25,6 +25,8 @@ export interface AdjustResult {
   readonly message?: string;
   /** The purchase lot just written, so the UI can offer a one-tap undo. */
   readonly entryId?: string;
+  /** Signed base-unit change actually written, so the UI can stay optimistic. */
+  readonly applied?: number;
 }
 
 /**
@@ -101,6 +103,7 @@ export async function adjustStock(formData: FormData): Promise<AdjustResult> {
     return {
       message: `Added ${formatQuantity(amountInBase, units)} of ${ingredient.name}.`,
       entryId: entry?.id,
+      applied: amountInBase,
     };
   }
 
@@ -145,9 +148,13 @@ export async function adjustStock(formData: FormData): Promise<AdjustResult> {
   if (deduction.shortfall > 0) {
     return {
       message: `Only had ${formatQuantity(deduction.deducted, units)}. The pantry is now empty.`,
+      applied: -deduction.deducted,
     };
   }
-  return { message: `Removed ${formatQuantity(deduction.deducted, units)} of ${ingredient.name}.` };
+  return {
+    message: `Removed ${formatQuantity(deduction.deducted, units)} of ${ingredient.name}.`,
+    applied: -deduction.deducted,
+  };
 }
 
 /**

@@ -2,12 +2,13 @@
 
 import { Check, Minus, Plus, Utensils } from "lucide-react";
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { cookEntry } from "@/actions/cook";
 import { setLeftoverPortions } from "@/actions/plan";
 import { daysBetween } from "@/domain/dates";
 import { SLOTS } from "@/domain/slots";
 import type { LeftoverOption, PlanEntryView } from "@/lib/plan";
+import { useQuickStepper } from "./use-quick-stepper";
 
 const DAY_LABEL = new Intl.DateTimeFormat("en-GB", {
   weekday: "short",
@@ -23,15 +24,28 @@ function dayLabel(day: string): string {
 function LeftoverStepper({
   batch,
   today,
-  pending,
-  onAdjust,
+  onMessage,
 }: {
   batch: LeftoverOption;
   today: string;
-  pending: boolean;
-  onAdjust: (portions: number) => void;
+  onMessage: (message: string | null) => void;
 }) {
   const expired = batch.bestBefore !== null && daysBetween(today, batch.bestBefore) < 0;
+  const quick = useQuickStepper({
+    value: batch.portions,
+    min: 0,
+    max: 48,
+    commit: async (next) => {
+      const result = await setLeftoverPortions({ leftoverId: batch.id, portions: next });
+      return { ...result, value: next };
+    },
+  });
+
+  useEffect(() => {
+    // Keep the page-level message from another action visible until this
+    // stepper has something of its own to report.
+    if (quick.message !== null) onMessage(quick.message);
+  }, [onMessage, quick.message]);
 
   return (
     <div className="mt-2 flex items-center justify-between gap-3 rounded-lg bg-neutral-50 px-3 py-2 dark:bg-neutral-900">
@@ -53,22 +67,22 @@ function LeftoverStepper({
           </p>
         )}
       </div>
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-2" aria-busy={quick.pending}>
         <button
           type="button"
           aria-label="One portion less"
-          onClick={() => onAdjust(Math.max(0, batch.portions - 1))}
-          disabled={pending || batch.portions <= 0}
+          onClick={() => quick.step(-1)}
+          disabled={quick.value <= 0}
           className="grid h-9 w-9 place-items-center rounded-full border border-neutral-300 disabled:opacity-40 dark:border-neutral-700"
         >
           <Minus size={15} />
         </button>
-        <span className="w-8 text-center text-lg font-semibold tabular-nums">{batch.portions}</span>
+        <span className="w-8 text-center text-lg font-semibold tabular-nums">{quick.value}</span>
         <button
           type="button"
           aria-label="One portion more"
-          onClick={() => onAdjust(batch.portions + 1)}
-          disabled={pending || batch.portions >= 48}
+          onClick={() => quick.step(1)}
+          disabled={quick.value >= 48}
           className="grid h-9 w-9 place-items-center rounded-full border border-neutral-300 disabled:opacity-40 dark:border-neutral-700"
         >
           <Plus size={15} />
@@ -115,13 +129,6 @@ export function CookList({
   function markCooked(entry: PlanEntryView) {
     startTransition(async () => {
       const result = await cookEntry({ entryId: entry.id });
-      setMessage(result.error ?? result.message ?? null);
-    });
-  }
-
-  function adjust(batch: LeftoverOption, portions: number) {
-    startTransition(async () => {
-      const result = await setLeftoverPortions({ leftoverId: batch.id, portions });
       setMessage(result.error ?? result.message ?? null);
     });
   }
@@ -180,12 +187,7 @@ export function CookList({
 
         {entry.status === "cooked" &&
           (batch ? (
-            <LeftoverStepper
-              batch={batch}
-              today={today}
-              pending={pending}
-              onAdjust={(portions) => adjust(batch, portions)}
-            />
+            <LeftoverStepper batch={batch} today={today} onMessage={setMessage} />
           ) : (
             <p className="mt-2 text-xs text-neutral-500">
               Cooked, with no leftover batch recorded.

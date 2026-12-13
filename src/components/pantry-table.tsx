@@ -2,8 +2,9 @@
 
 import { Cog, Eraser, Pencil } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useMemo, useState, useTransition } from "react";
+import { useCallback, useMemo, useState, useTransition } from "react";
 import { clearStock } from "@/actions/stock";
+import { formatQuantity } from "@/domain/units";
 import type { IngredientOption } from "@/lib/catalogue";
 import type { PantryRow } from "@/lib/pantry";
 import { AddStockSheet } from "./add-stock-sheet";
@@ -14,11 +15,11 @@ import { SwipeActions } from "./swipe-actions";
 
 type Filter = "in-stock" | "attention" | "all";
 
-function chipClass(row: PantryRow): string {
-  if (row.status === "Out") return "bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300";
-  if (row.status === "Use soon")
+function chipClass(status: PantryRow["status"]): string {
+  if (status === "Out") return "bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300";
+  if (status === "Use soon")
     return "bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300";
-  if (row.status === "Low")
+  if (status === "Low")
     return "bg-orange-50 text-orange-700 dark:bg-orange-950 dark:text-orange-300";
   return "bg-neutral-100 text-neutral-600 dark:bg-neutral-900 dark:text-neutral-400";
 }
@@ -46,7 +47,23 @@ export function PantryTable({
   const [editing, setEditing] = useState<PantryRow | null>(null);
   const [adding, setAdding] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [preview, setPreview] = useState<Readonly<Record<string, number>>>({});
   const [, startClearing] = useTransition();
+
+  // The stepper reports its optimistic total so the row moves as soon as a tap
+  // lands, without waiting for the write to come back.
+  const showPreview = useCallback((id: string, onHand: number | null) => {
+    setPreview((current) => {
+      if (onHand === null) {
+        if (!(id in current)) return current;
+        const next = { ...current };
+        delete next[id];
+        return next;
+      }
+      if (current[id] === onHand) return current;
+      return { ...current, [id]: onHand };
+    });
+  }, []);
 
   function clear(row: PantryRow) {
     if (!window.confirm(`Clear all ${row.name} from the pantry?`)) return;
@@ -186,73 +203,88 @@ export function PantryTable({
                 {group.label}
               </h2>
               <ul className="divide-y divide-neutral-200 overflow-hidden rounded-xl border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
-                {group.rows.map((row) => (
-                  <li key={row.id} className="flex items-stretch">
-                    <div className="min-w-0 flex-1">
-                      <SwipeActions
-                        actions={[
-                          {
-                            key: "adjust",
-                            label: "Adjust",
-                            icon: <Pencil size={15} />,
-                            onClick: () => setSelected(row),
-                            tone: "primary",
-                          },
-                          {
-                            key: "edit",
-                            label: "Edit",
-                            icon: <Cog size={15} />,
-                            onClick: () => setEditing(row),
-                          },
-                          ...(row.onHand > 0
-                            ? [
-                                {
-                                  key: "clear",
-                                  label: "Clear",
-                                  icon: <Eraser size={15} />,
-                                  onClick: () => clear(row),
-                                },
-                              ]
-                            : []),
-                        ]}
-                      >
-                        <div className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-medium">{row.name}</p>
-                            <p className="text-xs text-neutral-500">
-                              {row.onHand <= 0
-                                ? row.ranOutLabel === null
-                                  ? "Not in stock"
-                                  : `Ran out ${row.ranOutLabel}`
-                                : row.useBy === null
-                                  ? "No use-by"
-                                  : `Use by ${row.useBy}`}
-                              {row.expired ? " · expired" : ""}
-                            </p>
-                          </div>
+                {group.rows.map((row) => {
+                  const previewOnHand = preview[row.id];
+                  const onHand = previewOnHand ?? row.onHand;
+                  const status: PantryRow["status"] =
+                    previewOnHand === undefined
+                      ? row.status
+                      : onHand <= 0
+                        ? "Out"
+                        : row.status === "Out"
+                          ? "OK"
+                          : row.status;
 
-                          <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:flex-nowrap sm:gap-3">
-                            <span className="text-sm tabular-nums">{row.display}</span>
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-xs font-medium ${chipClass(row)}`}
-                            >
-                              {row.status}
-                            </span>
-                            {row.low && row.status !== "Low" && (
-                              <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-xs text-neutral-600 dark:bg-neutral-900 dark:text-neutral-400">
-                                low
+                  return (
+                    <li key={row.id} className="flex items-stretch">
+                      <div className="min-w-0 flex-1">
+                        <SwipeActions
+                          actions={[
+                            {
+                              key: "adjust",
+                              label: "Adjust",
+                              icon: <Pencil size={15} />,
+                              onClick: () => setSelected(row),
+                              tone: "primary",
+                            },
+                            {
+                              key: "edit",
+                              label: "Edit",
+                              icon: <Cog size={15} />,
+                              onClick: () => setEditing(row),
+                            },
+                            ...(row.onHand > 0
+                              ? [
+                                  {
+                                    key: "clear",
+                                    label: "Clear",
+                                    icon: <Eraser size={15} />,
+                                    onClick: () => clear(row),
+                                  },
+                                ]
+                              : []),
+                          ]}
+                        >
+                          <div className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-sm font-medium">{row.name}</p>
+                              <p className="text-xs text-neutral-500">
+                                {onHand <= 0
+                                  ? row.ranOutLabel === null
+                                    ? "Not in stock"
+                                    : `Ran out ${row.ranOutLabel}`
+                                  : row.useBy === null
+                                    ? "No use-by"
+                                    : `Use by ${row.useBy}`}
+                                {row.expired ? " · expired" : ""}
+                              </p>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:flex-nowrap sm:gap-3">
+                              <span className="text-sm tabular-nums">
+                                {formatQuantity(onHand, row)}
                               </span>
-                            )}
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-xs font-medium ${chipClass(status)}`}
+                              >
+                                {status}
+                              </span>
+                              {row.low && status !== "Low" && (
+                                <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-xs text-neutral-600 dark:bg-neutral-900 dark:text-neutral-400">
+                                  low
+                                </span>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      </SwipeActions>
-                    </div>
+                        </SwipeActions>
+                      </div>
 
-                    <div className="flex shrink-0 items-center border-l border-neutral-200 bg-white px-1.5 dark:border-neutral-800 dark:bg-neutral-950">
-                      <PantryStepper row={row} />
-                    </div>
-                  </li>
-                ))}
+                      <div className="flex shrink-0 items-center border-l border-neutral-200 bg-white px-1.5 dark:border-neutral-800 dark:bg-neutral-950">
+                        <PantryStepper row={row} onPreview={showPreview} />
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           ))}
