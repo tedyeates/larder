@@ -55,10 +55,11 @@ Managed Better Auth lives in the `neon_auth` schema on the same branch. No separ
 ```bash
 corepack pnpm install
 corepack pnpm db:migrate    # uses DATABASE_URL_UNPOOLED
-corepack pnpm db:seed       # 120-ingredient catalogue, idempotent
+corepack pnpm db:seed       # catalogue plus starter shops, aisles and routing; idempotent
 ```
 
-Both are safe to re-run. Seeding matches on `(user_id, slug)`.
+Both are safe to re-run. Seeding matches on `(user_id, slug)`; shop seeding only fills routing for
+ingredients that have no shop yet, so it never overwrites edits from the Shops & aisles page.
 
 ### Local environment
 

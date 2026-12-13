@@ -100,23 +100,54 @@ async function writeShortfalls(
       // A quantity the human adjusted (a whole pack, say) wins over our sum.
       kept += 1;
     }
-    if (stillNeeded <= 0) continue;
 
-    const generated = listed.find((row) => row.origin === "generated" && !row.quantityLocked);
+    const generated = listed.filter((row) => row.origin === "generated" && !row.quantityLocked);
+    const generatedAmount = generated.reduce((total, row) => total + row.baseQuantity, 0);
+    const otherListedAmount = listedAmount - generatedAmount;
+    const [keep, ...extras] = generated;
+
+    const removeExtras = async () => {
+      if (extras.length === 0) return;
+      await db
+        .update(shoppingItems)
+        .set({ status: "removed" })
+        .where(
+          inArray(
+            shoppingItems.id,
+            extras.map((row) => row.id),
+          ),
+        );
+    };
+
+    // Older generators could leave several pending rows for one ingredient.
+    // If the list already covers the need, fold them together without buying
+    // more.
+    if (stillNeeded <= 0) {
+      if (keep !== undefined && extras.length > 0) {
+        await db
+          .update(shoppingItems)
+          .set({ quantity: generatedAmount, unit: baseUnitFor(item.stockUnit), note: null })
+          .where(eq(shoppingItems.id, keep.id));
+        await removeExtras();
+      }
+      continue;
+    }
+
+    const target = shortfall.shortfall - otherListedAmount;
 
     // Buy a whole pack, not 437 g of a 500 g bag.
     const pack = buyPackFor(item);
-    const target = generated === undefined ? stillNeeded : generated.baseQuantity + stillNeeded;
     const packs = pack === null ? 0 : roundUpToPacks(target, pack.baseSize);
     const quantity =
       pack === null ? target : Math.round(packs * pack.baseSize * 1_000_000) / 1_000_000;
     const note = pack === null ? null : packNote(packs, pack);
 
-    if (generated !== undefined) {
+    if (keep !== undefined) {
       await db
         .update(shoppingItems)
         .set({ quantity, unit: baseUnitFor(item.stockUnit), note })
-        .where(eq(shoppingItems.id, generated.id));
+        .where(eq(shoppingItems.id, keep.id));
+      await removeExtras();
       written += 1;
       continue;
     }

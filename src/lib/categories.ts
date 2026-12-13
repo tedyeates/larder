@@ -1,4 +1,4 @@
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { categories } from "@/db/schema";
 import { slugify } from "@/lib/slug";
@@ -41,7 +41,18 @@ export async function ensureCategory(userId: string, name: string): Promise<Cate
       sortOrder: categories.sortOrder,
     })
     .from(categories)
-    .where(and(eq(categories.userId, userId), eq(categories.slug, slug)))
+    .where(
+      and(
+        eq(categories.userId, userId),
+        // Seeded slugs are not always slugify(name) ("dry" for "Dry goods"),
+        // so match the display name too. This is what created duplicate
+        // "Dry goods" sections when an agent made a category by name.
+        or(
+          eq(categories.slug, slug),
+          sql`lower(trim(${categories.name})) = ${trimmed.toLowerCase()}`,
+        ),
+      ),
+    )
     .limit(1);
   if (existing) return existing;
 

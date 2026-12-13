@@ -5,12 +5,17 @@ import { auth } from "@/lib/auth/server";
 import { listIngredientOptions } from "@/lib/catalogue";
 import { currentWeek } from "@/lib/plan";
 import { getOpenList, getShoppingRows } from "@/lib/shop";
+import { listShops } from "@/lib/shops";
 import { getTickTickSettings } from "@/lib/ticktick";
 import { getOrCreateAppUser } from "@/lib/users";
 
 export const dynamic = "force-dynamic";
 
-export default async function ShopPage() {
+export default async function ShopPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ shop?: string | string[] }>;
+}) {
   const { data: session } = await auth.getSession();
   if (!session?.user) redirect("/auth/sign-in");
 
@@ -21,11 +26,15 @@ export default async function ShopPage() {
   });
 
   const list = await getOpenList(user.id);
-  const [rows, ingredients, ticktick] = await Promise.all([
+  const [rows, ingredients, ticktick, shops, query] = await Promise.all([
     getShoppingRows(list.id),
     listIngredientOptions(user.id),
     getTickTickSettings(user.id),
+    listShops(user.id),
+    searchParams,
   ]);
+  const requestedShop = typeof query.shop === "string" ? query.shop : null;
+  const selectedShopId = shops.some((shop) => shop.id === requestedShop) ? requestedShop : null;
 
   return (
     <main className="mx-auto max-w-3xl px-5 pt-8 pb-28 sm:px-6">
@@ -43,7 +52,13 @@ export default async function ShopPage() {
         lastSyncedAt={ticktick?.lastSyncedAt?.toISOString() ?? null}
       />
 
-      <ShoppingList rows={rows} ingredients={ingredients} week={currentWeek()} />
+      <ShoppingList
+        rows={rows}
+        shops={shops}
+        selectedShopId={selectedShopId}
+        ingredients={ingredients}
+        week={currentWeek()}
+      />
     </main>
   );
 }

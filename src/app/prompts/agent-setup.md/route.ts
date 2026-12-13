@@ -69,7 +69,7 @@ get 401, the token is wrong. If you get 503, the server has no token configured.
 - \`get_week_plan({ week_start? })\`
 - \`search_recipes({ query?, limit? })\`
 - \`get_recipe({ recipe_id })\`
-- \`propose_shopping_list({ week_start? })\`
+- \`propose_shopping_list({ week_start? })\` — shortfall by ingredient, with the shop and aisle Larder has assigned
 - \`add_shopping_items({ items[] })\` — add extras or free-text items to the open list; the human still ticks and buys them
 - \`list_equipment()\` — tins, trays and tools, separate from food stock
 - \`list_ingredients({ query?, limit? })\`

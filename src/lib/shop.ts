@@ -1,6 +1,13 @@
 import { and, asc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { ingredients, shoppingItems, shoppingLists, stockEntries } from "@/db/schema";
+import {
+  aisles,
+  ingredients,
+  shoppingItems,
+  shoppingLists,
+  shops,
+  stockEntries,
+} from "@/db/schema";
 import { addDays, todayIso } from "@/domain/dates";
 import { assertUnitCode, isUnitCode, toBase, type UnitCode } from "@/domain/units";
 
@@ -19,6 +26,12 @@ export interface ShoppingRow {
   readonly ticktickTaskId: string | null;
   readonly ticktickProjectId: string | null;
   readonly ticktickTitle: string | null;
+  readonly shopId: string | null;
+  readonly shopName: string | null;
+  readonly shopSortOrder: number | null;
+  readonly aisleId: string | null;
+  readonly aisleName: string | null;
+  readonly aisleSortOrder: number | null;
 }
 
 export async function getOpenList(userId: string): Promise<{ id: string; name: string }> {
@@ -54,8 +67,17 @@ export async function getShoppingRows(listId: string): Promise<ShoppingRow[]> {
       ticktickTaskId: shoppingItems.ticktickTaskId,
       ticktickProjectId: shoppingItems.ticktickProjectId,
       ticktickTitle: shoppingItems.ticktickTitle,
+      shopId: shops.id,
+      shopName: shops.name,
+      shopSortOrder: shops.sortOrder,
+      aisleId: aisles.id,
+      aisleName: aisles.name,
+      aisleSortOrder: aisles.sortOrder,
     })
     .from(shoppingItems)
+    .leftJoin(ingredients, eq(shoppingItems.ingredientId, ingredients.id))
+    .leftJoin(shops, eq(ingredients.shopId, shops.id))
+    .leftJoin(aisles, eq(ingredients.aisleId, aisles.id))
     .where(eq(shoppingItems.listId, listId))
     .orderBy(asc(shoppingItems.sortOrder), asc(shoppingItems.label));
 
@@ -86,6 +108,12 @@ export async function getShoppingRows(listId: string): Promise<ShoppingRow[]> {
         ticktickTaskId: row.ticktickTaskId,
         ticktickProjectId: row.ticktickProjectId,
         ticktickTitle: row.ticktickTitle,
+        shopId: row.shopId,
+        shopName: row.shopName,
+        shopSortOrder: row.shopSortOrder,
+        aisleId: row.aisleId,
+        aisleName: row.aisleName,
+        aisleSortOrder: row.aisleSortOrder,
       };
     });
 }

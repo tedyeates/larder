@@ -179,6 +179,11 @@ marks meals cooked.
 | `shopping_list` | user_id, name, status (`open`\|`done`), created_at |
 |---|---|
 | `shopping_item` | list_id, ingredient_id (nullable), label, quantity, unit, note, quantity_locked, status (`pending`\|`ticked`\|`removed`), origin (`generated`\|`manual`), ticked_at, sort_order, ticktick_task_id, ticktick_project_id, resulting_stock_entry_id |
+| `shops` | user_id, name, slug, sort_order, created_at |
+| `aisles` | shop_id, name, slug, sort_order, created_at |
+
+Ingredients carry `shop_id` and `aisle_id` (both nullable). The shop/aisle settings page owns
+those assignments; deleting a shop leaves its ingredients unassigned rather than guessing.
 
 ## 4. Units and conversion
 
@@ -341,9 +346,14 @@ A dismissible strip at the top of the plan, and a full list under Recipes → Le
 
 ### 6.5 Shopping list
 
-- Flat list, grouped by category, large tap targets, one tap to tick, swipe to remove.
-- Quantity shown as `2 kg`; "Tick all" and "Add item" at the bottom.
-- Generated rows carry a small "from plan" tag; manual rows don't.
+- Shop selector at the top: **All shops** groups by shop and aisle; choosing a shop filters to that
+  shop's items and sorts them by its aisle walk order. Items with no shop assigned stay visible at
+  the end so new ingredients are never hidden.
+- **Shops & aisles** settings page: add, rename, delete and reorder shops; add, rename, delete and
+  reorder each shop's aisles; search the catalogue and set every ingredient's shop and aisle.
+- Flat list, large tap targets, one tap to tick, swipe to remove.
+- Quantity shown as `2 kg`; "Add item" at the top.
+- Generated rows carry a small "from plan" tag and their shop/aisle; manual rows don't.
 - Ticking writes the purchase and the row slides away. Undo toast for 5 seconds **before** the
   purchase commits; after that, corrections happen in the pantry.
 - When TickTick is connected, a "Synced" line and a manual "Sync now" appear at the top.
@@ -403,7 +413,7 @@ unit checks. Step timers and read-aloud use the browser and work with no model c
 | `create_recipe` | validated write, rejects unresolvable units |
 | `create_meal_plan` | week + entries → **draft** plan; replaces only the day/slot targets named, validates recipes and days |
 | `delete_meal_plan_entries` | removes agent-created planned rows from a **draft**; active, cooked and human-added rows are protected |
-| `propose_shopping_list` | diff plan vs pantry, returns proposed rows; writes only when asked |
+| `propose_shopping_list` | diff plan vs pantry, returns proposed rows with shop and aisle; writes only when asked |
 
 Deliberately absent: `cook_meal`, `tick_item`, `adjust_stock`, and unrestricted deletes. The only
 delete is a draft plan row the agent created itself. An agent may plan; the human confirms

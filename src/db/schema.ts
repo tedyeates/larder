@@ -52,6 +52,47 @@ export const categories = pgTable(
   (table) => [uniqueIndex("categories_user_slug_idx").on(table.userId, table.slug)],
 );
 
+/**
+ * Shop routing. Shops own an ordered list of aisles, and each ingredient can
+ * name the shop it is bought from and the aisle it sits in there. The shopping
+ * list uses that order; the settings page edits it.
+ */
+export const shops = pgTable(
+  "shops",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    slug: text("slug").notNull(),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("shops_user_slug_idx").on(table.userId, table.slug),
+    index("shops_user_sort_idx").on(table.userId, table.sortOrder),
+  ],
+);
+
+export const aisles = pgTable(
+  "aisles",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    shopId: uuid("shop_id")
+      .notNull()
+      .references(() => shops.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    slug: text("slug").notNull(),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("aisles_shop_slug_idx").on(table.shopId, table.slug),
+    index("aisles_shop_sort_idx").on(table.shopId, table.sortOrder),
+  ],
+);
+
 export const stockReason = pgEnum("stock_reason", ["purchase", "cook", "adjust", "discard"]);
 
 export const planStatus = pgEnum("plan_status", ["draft", "active", "archived"]);
@@ -117,6 +158,9 @@ export const ingredients = pgTable(
     categoryId: uuid("category")
       .notNull()
       .references(() => categories.id, { onDelete: "restrict" }),
+    /** Where this is normally bought, and where it sits in that shop. */
+    shopId: uuid("shop_id").references(() => shops.id, { onDelete: "set null" }),
+    aisleId: uuid("aisle_id").references(() => aisles.id, { onDelete: "set null" }),
     aliases: text("aliases").array().notNull().default(sql`'{}'::text[]`),
     /** The single unit this ingredient is stocked and counted in. */
     stockUnit: text("stock_unit").notNull(),
@@ -134,6 +178,7 @@ export const ingredients = pgTable(
   (table) => [
     uniqueIndex("ingredients_user_slug_idx").on(table.userId, table.slug),
     index("ingredients_user_category_idx").on(table.userId, table.categoryId),
+    index("ingredients_user_shop_idx").on(table.userId, table.shopId),
   ],
 );
 

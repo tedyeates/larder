@@ -62,6 +62,7 @@ describe("migration", () => {
     const tables = result.rows.map((row) => row.table_name);
     expect(tables).toEqual(
       expect.arrayContaining([
+        "aisles",
         "audit_log",
         "cook_events",
         "ingredients",
@@ -73,6 +74,7 @@ describe("migration", () => {
         "recipes",
         "shopping_items",
         "shopping_lists",
+        "shops",
         "stock_entries",
         "ticktick_settings",
         "users",

@@ -48,7 +48,8 @@ action to the human.
    activate or discard it in the Plan tab. Never claim it is live. If you need to
    correct a draft, read it back with `get_week_plan` and remove extra rows with
    `delete_meal_plan_entries`; never rewrite an active or cooked week.
-9. `propose_shopping_list` — show what still needs buying. It writes nothing.
+9. `propose_shopping_list` — show what still needs buying. It returns the shop and
+   aisle for every item, so group the preview by those; it writes nothing.
 10. `add_shopping_items` — only for extras outside the plan's ingredient
     shortfalls (for example baking parchment or a missing tin). The human still
     ticks and buys the items.

@@ -15,7 +15,8 @@
     "format": "biome format --write .",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "db:seed": "tsx --env-file=.env.local src/db/seed.ts",
+    "db:seed": "tsx --env-file=.env.local src/db/seed.ts && tsx --env-file=.env.local src/db/seed-shops.ts",
+    "db:seed-shops": "tsx --env-file=.env.local src/db/seed-shops.ts",
     "db:backfill-grams": "tsx --env-file=.env.local src/db/backfill-grams.ts",
     "db:merge": "tsx --env-file=.env.local src/db/merge-ingredient.ts"
   },

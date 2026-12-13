@@ -1,6 +1,7 @@
 "use client";
 
 import { Pencil, Trash2 } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useOptimistic, useState, useTransition } from "react";
 import {
@@ -9,9 +10,11 @@ import {
   tickShoppingItem,
   updateShoppingItem,
 } from "@/actions/shop";
+import { sortShoppingList } from "@/domain/shopping";
 import { baseUnitFor, entryUnits, isUnitCode, type UnitCode } from "@/domain/units";
 import type { IngredientOption } from "@/lib/catalogue";
 import type { ShoppingRow } from "@/lib/shop";
+import type { ShopWithAisles } from "@/lib/shops";
 import { IngredientPicker } from "./ingredient-picker";
 import { SwipeActions } from "./swipe-actions";
 
@@ -52,10 +55,14 @@ function applyChange(rows: readonly ShoppingRow[], change: OptimisticChange): Sh
 
 export function ShoppingList({
   rows,
+  shops,
+  selectedShopId,
   ingredients,
   week,
 }: {
   rows: readonly ShoppingRow[];
+  shops: readonly ShopWithAisles[];
+  selectedShopId: string | null;
   ingredients: readonly IngredientOption[];
   week: string;
 }) {
@@ -75,6 +82,7 @@ export function ShoppingList({
   const [editError, setEditError] = useState<string | null>(null);
 
   const selected = catalogue.find((item) => item.id === ingredientId);
+  const selectedShop = shops.find((shop) => shop.id === selectedShopId) ?? null;
   const units = selected
     ? [
         ...new Set([
@@ -169,6 +177,12 @@ export function ShoppingList({
       ticktickTaskId: null,
       ticktickProjectId: null,
       ticktickTitle: null,
+      shopId: null,
+      shopName: null,
+      shopSortOrder: null,
+      aisleId: null,
+      aisleName: null,
+      aisleSortOrder: null,
     };
     startTransition(async () => {
       applyOptimistic({ kind: "add", row: optimisticRow });
@@ -185,8 +199,15 @@ export function ShoppingList({
     });
   }
 
-  const pendingRows = visibleRows.filter((row) => row.status === "pending");
-  const doneRows = visibleRows.filter((row) => row.status === "ticked");
+  // A selected shop keeps its own items plus anything not routed yet, so a new
+  // ingredient can never disappear from every shop view.
+  const scopedRows =
+    selectedShopId === null
+      ? visibleRows
+      : visibleRows.filter((row) => row.shopId === selectedShopId || row.shopId === null);
+  const orderedRows = sortShoppingList(scopedRows, selectedShopId);
+  const pendingRows = orderedRows.filter((row) => row.status === "pending");
+  const doneRows = orderedRows.filter((row) => row.status === "ticked");
 
   function renderRow(row: ShoppingRow) {
     const body = (
@@ -271,6 +292,7 @@ export function ShoppingList({
               {row.note === null ? "" : ` · ${row.note}`}
               {row.origin === "generated" ? " · from plan" : ""}
               {row.quantityLocked ? " · edited" : ""}
+              {` · ${row.shopName ?? "No shop"}${row.aisleName === null ? "" : ` / ${row.aisleName}`}`}
             </p>
           )}
         </div>
@@ -300,6 +322,50 @@ export function ShoppingList({
 
   return (
     <div className="space-y-5">
+      <section className="space-y-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-sm font-medium">Shop</h2>
+          <Link
+            href="/settings/shops"
+            className="text-xs text-neutral-500 underline underline-offset-4 hover:text-neutral-900 dark:hover:text-neutral-100"
+          >
+            Edit shops &amp; aisles
+          </Link>
+        </div>
+        <div className="flex flex-wrap gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-900">
+          <Link
+            href="/shop"
+            aria-current={selectedShopId === null ? "page" : undefined}
+            className={`flex-1 rounded-md px-3 py-1.5 text-center text-sm whitespace-nowrap ${
+              selectedShopId === null
+                ? "bg-white font-medium text-neutral-900 shadow-sm dark:bg-neutral-800 dark:text-neutral-100"
+                : "text-neutral-500"
+            }`}
+          >
+            All shops
+          </Link>
+          {shops.map((shop) => (
+            <Link
+              key={shop.id}
+              href={`/shop?shop=${shop.id}`}
+              aria-current={selectedShopId === shop.id ? "page" : undefined}
+              className={`flex-1 rounded-md px-3 py-1.5 text-center text-sm whitespace-nowrap ${
+                selectedShopId === shop.id
+                  ? "bg-white font-medium text-neutral-900 shadow-sm dark:bg-neutral-800 dark:text-neutral-100"
+                  : "text-neutral-500"
+              }`}
+            >
+              {shop.name}
+            </Link>
+          ))}
+        </div>
+        <p className="text-xs text-neutral-500">
+          {selectedShop === null
+            ? "All shops, grouped in shop and aisle order."
+            : `${selectedShop.name}: items sorted by aisle. Unassigned items stay at the end.`}
+        </p>
+      </section>
+
       <section className="rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
         <h2 className="mb-3 text-sm font-medium">Add an item</h2>
         <div className="grid gap-2 sm:grid-cols-[1fr_6rem_5rem_auto]">
@@ -371,9 +437,11 @@ export function ShoppingList({
         <p className="rounded-lg bg-neutral-100 px-3 py-2 text-sm dark:bg-neutral-900">{message}</p>
       )}
 
-      {visibleRows.length === 0 ? (
+      {scopedRows.length === 0 ? (
         <p className="rounded-xl border border-dashed border-neutral-300 px-6 py-10 text-center text-sm text-neutral-500 dark:border-neutral-700">
-          The list is empty. Plan some meals and hit “Generate shopping list”, or add an item above.
+          {visibleRows.length === 0
+            ? "The list is empty. Plan some meals and hit “Generate shopping list”, or add an item above."
+            : `Nothing to buy at ${selectedShop?.name ?? "that shop"} right now.`}
         </p>
       ) : (
         <div className="space-y-4">

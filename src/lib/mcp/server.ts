@@ -33,6 +33,7 @@ import { getPantryRows } from "@/lib/pantry";
 import { currentWeek, ensurePlan, listLeftovers, loadWeek } from "@/lib/plan";
 import { rebalanceReservations, reservedByIngredient } from "@/lib/reservations";
 import { getOpenList } from "@/lib/shop";
+import { listShops } from "@/lib/shops";
 import { slugify } from "@/lib/slug";
 
 const INSTRUCTIONS = `Larder is a deterministic pantry and meal-planning ledger.
@@ -63,6 +64,9 @@ Rules that matter:
   tin, tray or tool size is available.
 - You may add extras to the shopping list with add_shopping_items. Use it for
   things outside a recipe's ingredient list, not for normal plan shortfalls.
+- Shop routing and aisle order live in Larder. propose_shopping_list returns the
+  shop and aisle for every missing item; group the preview by those instead of
+  maintaining separate Shop Config files.
 
 You cannot cook, tick shopping items, or adjust stock. The human confirms reality.`;
 
@@ -438,12 +442,17 @@ export function buildLarderServer(userId: string): McpServer {
       if (meals.length === 0) return text({ week, items: [] });
 
       const recipeIds = [...new Set(meals.map((meal) => meal.recipeId))];
-      const [recipeRows, lineRows, catalogue, lots] = await Promise.all([
+      const [recipeRows, lineRows, catalogue, lots, shopRows] = await Promise.all([
         db.select().from(recipes).where(eq(recipes.userId, userId)),
         db.select().from(recipeIngredients),
         db.select().from(ingredients).where(eq(ingredients.userId, userId)),
         db.select().from(stockEntries).where(eq(stockEntries.userId, userId)),
+        listShops(userId),
       ]);
+      const shopNames = new Map(shopRows.map((shop) => [shop.id, shop.name]));
+      const aisleNames = new Map(
+        shopRows.flatMap((shop) => shop.aisles.map((aisle) => [aisle.id, aisle.name] as const)),
+      );
 
       const ingredientMap = new Map(
         catalogue.map((item) => [
@@ -453,6 +462,8 @@ export function buildLarderServer(userId: string): McpServer {
             name: item.name,
             stockUnit: item.stockUnit as UnitCode,
             gramsPer: item.gramsPer ?? undefined,
+            shopId: item.shopId,
+            aisleId: item.aisleId,
           },
         ]),
       );
@@ -514,6 +525,8 @@ export function buildLarderServer(userId: string): McpServer {
           available: shortfall.available,
           missing: shortfall.shortfall,
           unit: item?.stockUnit ?? null,
+          shop: item?.shopId === null ? null : (shopNames.get(item?.shopId ?? "") ?? null),
+          aisle: item?.aisleId === null ? null : (aisleNames.get(item?.aisleId ?? "") ?? null),
         };
       });
 
