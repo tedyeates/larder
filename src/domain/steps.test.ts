@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractTimerMinutes, formatClock, stepTimerSeconds } from "./steps";
+import { extractTimerMinutes, formatClock, scaleQuantitiesInText, stepTimerSeconds } from "./steps";
 
 describe("extractTimerMinutes", () => {
   it("finds ordinary cooking durations", () => {
@@ -43,5 +43,41 @@ describe("formatClock", () => {
     expect(formatClock(65)).toBe("01:05");
     expect(formatClock(3900)).toBe("1:05:00");
     expect(formatClock(-5)).toBe("00:00");
+  });
+});
+
+describe("scaleQuantitiesInText", () => {
+  it("scales amounts attached to cooking units", () => {
+    expect(
+      scaleQuantitiesInText(
+        "Mix 200 g flour with 100ml milk, 2 tbsp oil and 2 cloves garlic.",
+        1.5,
+      ),
+    ).toBe("Mix 300 g flour with 150ml milk, 3 tbsp oil and 3 cloves garlic.");
+    expect(scaleQuantitiesInText("Add 1 teaspoon of cumin.", 2)).toBe("Add 2 teaspoon of cumin.");
+  });
+
+  it("scales fractions, mixed numbers and ranges", () => {
+    expect(scaleQuantitiesInText("Use 1/2 cup water.", 2)).toBe("Use 1 cup water.");
+    expect(scaleQuantitiesInText("Add 1 1/2 tbsp sugar.", 2)).toBe("Add 3 tbsp sugar.");
+    expect(scaleQuantitiesInText("Stir in ½ tsp salt.", 2)).toBe("Stir in 1 tsp salt.");
+    expect(scaleQuantitiesInText("Add 200–250 g rice.", 2)).toBe("Add 400–500 g rice.");
+  });
+
+  it("leaves times, temperatures, timers and step numbers alone", () => {
+    const text =
+      "Step 2: roast at 190C for 20–25 minutes, rest for 1 hour, or until ready. [timer: 25]";
+    expect(scaleQuantitiesInText(text, 2)).toBe(text);
+  });
+
+  it("does not touch words that merely start with a unit", () => {
+    expect(scaleQuantitiesInText("Add 2 green peppers and 3 large onions.", 2)).toBe(
+      "Add 2 green peppers and 3 large onions.",
+    );
+  });
+
+  it("leaves text unchanged at one serving", () => {
+    const text = "Add 200 g rice.";
+    expect(scaleQuantitiesInText(text, 1)).toBe(text);
   });
 });

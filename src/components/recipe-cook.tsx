@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { portionFactor, scaleQuantity } from "@/domain/plan";
-import { formatClock, stepTimerSeconds } from "@/domain/steps";
+import { formatClock, scaleQuantitiesInText, stepTimerSeconds } from "@/domain/steps";
 import { canSpeak, speak, stopSpeaking } from "@/lib/speech";
 
 interface Step {
@@ -129,6 +129,7 @@ export function RecipeCook({
   const remaining = timer === null ? 0 : Math.max(0, (timer.endsAt - now) / 1000);
   const factor = recipeServings > 0 ? portionFactor(portions, recipeServings) : 1;
   const scaled = portions !== recipeServings;
+  const currentStepText = current ? scaleQuantitiesInText(current.text, factor) : "";
 
   const ingredientPanel = (
     <div className="mb-4 rounded-xl border border-neutral-200 p-3 dark:border-neutral-800">
@@ -221,7 +222,7 @@ export function RecipeCook({
               {speechReady && (
                 <button
                   type="button"
-                  onClick={() => read(current.text)}
+                  onClick={() => read(currentStepText)}
                   aria-label="Read this step aloud"
                   className="rounded-md border border-neutral-300 p-1.5 dark:border-neutral-700"
                 >
@@ -244,7 +245,7 @@ export function RecipeCook({
           </div>
 
           <div className="prose prose-lg max-w-none text-neutral-900 dark:prose-invert dark:text-neutral-100">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{current.text}</ReactMarkdown>
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>{currentStepText}</ReactMarkdown>
           </div>
 
           <div className="flex items-center justify-between gap-2">
@@ -279,6 +280,7 @@ export function RecipeCook({
         <ol className="space-y-4">
           {steps.map((step, stepIndex) => {
             const seconds = stepTimerSeconds(step.text, step.timerMinutes);
+            const stepText = scaleQuantitiesInText(step.text, factor);
             return (
               <li key={`${step.text}-${step.timerMinutes ?? ""}`} className="flex gap-3">
                 <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-neutral-900 text-xs font-medium text-white dark:bg-white dark:text-neutral-900">
@@ -286,7 +288,7 @@ export function RecipeCook({
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="prose prose-sm max-w-none text-neutral-800 dark:prose-invert dark:text-neutral-200">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{step.text}</ReactMarkdown>
+                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{stepText}</ReactMarkdown>
                   </div>
                   <div className="mt-1 flex flex-wrap gap-2">
                     {seconds !== null && (
@@ -301,7 +303,7 @@ export function RecipeCook({
                     {speechReady && (
                       <button
                         type="button"
-                        onClick={() => read(step.text)}
+                        onClick={() => read(stepText)}
                         className="flex items-center gap-1 rounded-md border border-neutral-300 px-2 py-1 text-xs text-neutral-600 dark:border-neutral-700 dark:text-neutral-300"
                       >
                         <Volume2 size={13} /> Read aloud

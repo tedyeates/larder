@@ -60,7 +60,7 @@ export const UNITS = {
  * Spellings an agent or an imported recipe may use for a unit. Canonical codes
  * themselves are always accepted; this only adds the words around them.
  */
-const UNIT_ALIASES: Readonly<Record<string, UnitCode>> = {
+export const UNIT_ALIASES: Readonly<Record<string, UnitCode>> = {
   gram: "g",
   grams: "g",
   gramme: "g",
