@@ -270,7 +270,9 @@ export function WeekBoard({
             <p className="text-sm font-medium">
               {entry.recipeId ? (
                 <Link
-                  href={`/recipes/${entry.recipeId}?portions=${entry.portions}`}
+                  href={`/recipes/${entry.recipeId}?portions=${entry.portions}${
+                    entry.kind === "recipe" ? `&entry=${entry.id}` : ""
+                  }`}
                   className="underline decoration-neutral-300 underline-offset-4 hover:decoration-neutral-500"
                 >
                   {entry.title}

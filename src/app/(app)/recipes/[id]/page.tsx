@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { z } from "zod";
 import { AddRecipeToShopButton } from "@/components/add-recipe-to-shop";
 import { DeleteRecipeButton } from "@/components/delete-recipe-button";
 import { KeepScreenAwake } from "@/components/keep-screen-awake";
@@ -8,8 +9,23 @@ import { PlanRecipeButton } from "@/components/plan-recipe-button";
 import { RecipeAssistant } from "@/components/recipe-assistant";
 import { RecipeCook } from "@/components/recipe-cook";
 import { getDb } from "@/db";
-import { ingredients, recipeIngredients, recipes } from "@/db/schema";
+import {
+  ingredients,
+  mealPlanEntries,
+  mealPlans,
+  planSubstitutions,
+  recipeIngredients,
+  recipes,
+} from "@/db/schema";
 import { portionFactor, scaleQuantity } from "@/domain/plan";
+import {
+  baseUnitFor,
+  convertBetweenIngredients,
+  type IngredientUnits,
+  isUnitCode,
+  toBase,
+  type UnitCode,
+} from "@/domain/units";
 import { auth } from "@/lib/auth/server";
 import { defaultAddTarget } from "@/lib/plan";
 import { getOrCreateAppUser } from "@/lib/users";
@@ -27,7 +43,7 @@ export default async function RecipePage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ cook?: string; portions?: string }>;
+  searchParams: Promise<{ cook?: string; portions?: string; entry?: string }>;
 }) {
   const [{ id }, query] = await Promise.all([params, searchParams]);
   const { data: session } = await auth.getSession();
@@ -47,21 +63,118 @@ export default async function RecipePage({
     .limit(1);
   if (!recipe) notFound();
 
-  const [lines, target] = await Promise.all([
+  const parsedEntry = query.entry === undefined ? null : z.uuid().safeParse(query.entry);
+  const entryId = parsedEntry?.success ? parsedEntry.data : null;
+
+  const [lines, target, swaps] = await Promise.all([
     db
       .select({
         id: recipeIngredients.id,
+        ingredientId: recipeIngredients.ingredientId,
         rawText: recipeIngredients.rawText,
         quantity: recipeIngredients.quantity,
         unit: recipeIngredients.unit,
         ingredientName: ingredients.name,
+        stockUnit: ingredients.stockUnit,
+        gramsPer: ingredients.gramsPer,
       })
       .from(recipeIngredients)
       .leftJoin(ingredients, eq(recipeIngredients.ingredientId, ingredients.id))
       .where(eq(recipeIngredients.recipeId, recipe.id))
       .orderBy(recipeIngredients.sortOrder),
     defaultAddTarget(user.id),
+    entryId === null
+      ? Promise.resolve(
+          [] as {
+            ingredientId: string;
+            substituteId: string;
+            substituteName: string;
+            stockUnit: string;
+            gramsPer: Record<string, number> | null;
+          }[],
+        )
+      : db
+          .select({
+            ingredientId: planSubstitutions.ingredientId,
+            substituteId: planSubstitutions.substituteId,
+            substituteName: ingredients.name,
+            stockUnit: ingredients.stockUnit,
+            gramsPer: ingredients.gramsPer,
+          })
+          .from(planSubstitutions)
+          .innerJoin(mealPlanEntries, eq(planSubstitutions.planEntryId, mealPlanEntries.id))
+          .innerJoin(mealPlans, eq(mealPlanEntries.planId, mealPlans.id))
+          .innerJoin(ingredients, eq(planSubstitutions.substituteId, ingredients.id))
+          .where(
+            and(
+              eq(planSubstitutions.planEntryId, entryId),
+              eq(mealPlans.userId, user.id),
+              eq(mealPlanEntries.recipeId, recipe.id),
+            ),
+          ),
   ]);
+
+  const swapsByIngredient = new Map(
+    swaps.map((swap) => [
+      swap.ingredientId,
+      {
+        id: swap.substituteId,
+        name: swap.substituteName,
+        stockUnit: swap.stockUnit as UnitCode,
+        gramsPer: (swap.gramsPer as Partial<Record<UnitCode, number>> | null) ?? undefined,
+      },
+    ]),
+  );
+
+  const displayLines = lines.map((line) => {
+    const swap = line.ingredientId ? swapsByIngredient.get(line.ingredientId) : undefined;
+    const originalName = line.ingredientName ?? line.rawText;
+    if (!swap) {
+      return {
+        id: line.id,
+        name: originalName,
+        originalName: null,
+        swapped: false,
+        quantity: line.quantity,
+        unit: line.unit,
+      };
+    }
+
+    let quantity = line.quantity;
+    let unit = line.unit;
+    if (
+      line.quantity !== null &&
+      line.unit !== null &&
+      isUnitCode(line.unit) &&
+      line.stockUnit !== null &&
+      isUnitCode(line.stockUnit)
+    ) {
+      const original: IngredientUnits = {
+        id: line.ingredientId ?? "",
+        name: line.ingredientName ?? "ingredient",
+        stockUnit: line.stockUnit,
+        gramsPer: (line.gramsPer as Partial<Record<UnitCode, number>> | null) ?? undefined,
+      };
+      if (baseUnitFor(original.stockUnit) !== baseUnitFor(swap.stockUnit)) {
+        try {
+          const base = toBase(line.quantity, line.unit, original);
+          quantity = convertBetweenIngredients(base, original, swap);
+          unit = baseUnitFor(swap.stockUnit);
+        } catch {
+          // The swap was validated at planning time; keep the recipe amount as a fallback.
+        }
+      }
+    }
+
+    return {
+      id: line.id,
+      name: swap.name,
+      originalName,
+      swapped: true,
+      quantity,
+      unit,
+    };
+  });
 
   const totalMinutes = (recipe.prepMinutes ?? 0) + (recipe.cookMinutes ?? 0);
   const requested = Number(query.portions);
@@ -117,15 +230,23 @@ export default async function RecipePage({
         <h2 className="mb-2 text-xs font-medium tracking-wide text-neutral-500 uppercase">
           Ingredients
         </h2>
+        {swapsByIngredient.size > 0 && (
+          <p className="mb-2 text-xs text-neutral-500">Showing swaps for this planned meal.</p>
+        )}
         <ul className="divide-y divide-neutral-200 overflow-hidden rounded-xl border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
-          {lines.map((line) => (
+          {displayLines.map((line) => (
             <li key={line.id} className="px-4 py-2.5 text-sm">
               {line.quantity !== null && line.unit !== null ? (
                 <span className="tabular-nums">
                   {formatAmount(scaleQuantity(line.quantity, factor))} {line.unit}
                 </span>
               ) : null}
-              <span className="ml-2">{line.ingredientName ?? line.rawText}</span>
+              <span className="ml-2">{line.name}</span>
+              {line.swapped && line.originalName !== null && (
+                <span className="ml-1 text-xs text-neutral-500">
+                  (instead of {line.originalName})
+                </span>
+              )}
             </li>
           ))}
         </ul>
@@ -136,8 +257,11 @@ export default async function RecipePage({
         initialCook={query.cook === "1"}
         recipeServings={recipe.servings}
         initialPortions={portions}
-        ingredients={lines.map((line) => ({
-          label: line.ingredientName ?? line.rawText,
+        ingredients={displayLines.map((line) => ({
+          label:
+            line.swapped && line.originalName !== null
+              ? `${line.name} (instead of ${line.originalName})`
+              : line.name,
           quantity: line.quantity,
           unit: line.unit,
         }))}

@@ -144,7 +144,7 @@ export function CookList({
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <Link
-              href={`/recipes/${entry.recipeId}?portions=${entry.portions}`}
+              href={`/recipes/${entry.recipeId}?portions=${entry.portions}&entry=${entry.id}`}
               className="text-sm font-medium underline decoration-neutral-300 underline-offset-4 hover:decoration-neutral-500"
             >
               {entry.title}

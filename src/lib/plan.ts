@@ -225,14 +225,21 @@ export interface IngredientOption {
   readonly id: string;
   readonly name: string;
   readonly stockUnit: string;
+  readonly aliases: readonly string[];
 }
 
 export async function listIngredientOptions(userId: string): Promise<IngredientOption[]> {
   return getDb()
-    .select({ id: ingredients.id, name: ingredients.name, stockUnit: ingredients.stockUnit })
+    .select({
+      id: ingredients.id,
+      name: ingredients.name,
+      stockUnit: ingredients.stockUnit,
+      aliases: ingredients.aliases,
+    })
     .from(ingredients)
     .where(eq(ingredients.userId, userId))
-    .orderBy(ingredients.name);
+    .orderBy(ingredients.name)
+    .then((rows) => rows.map((row) => ({ ...row, aliases: row.aliases ?? [] })));
 }
 
 export interface LeftoverOption {

@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { clearPlanSubstitutions, setPlanSubstitution } from "@/actions/plan";
 import type { IngredientOption, PlanEntryView, SwapLine } from "@/lib/plan";
+import { SearchSelect } from "./search-select";
 
 interface SwapGroup {
   readonly ingredientId: string;
@@ -121,25 +122,28 @@ export function SwapSheet({
                 .join(" + ");
               return (
                 <li key={group.ingredientId} className="space-y-1">
-                  <label className="block text-sm">
+                  <span className="block text-sm">
                     <span className="font-medium">{group.name}</span>
                     <span className="ml-2 text-xs text-neutral-500">{detail}</span>
-                    <select
-                      value={chosen.get(group.ingredientId) ?? ""}
-                      onChange={(event) => choose(group.ingredientId, event.target.value)}
-                      disabled={pending}
-                      className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-900"
-                    >
-                      <option value="">Keep {group.name}</option>
-                      {ingredients
+                  </span>
+                  <div className="mt-1">
+                    <SearchSelect
+                      options={ingredients
                         .filter((ingredient) => ingredient.id !== group.ingredientId)
-                        .map((ingredient) => (
-                          <option key={ingredient.id} value={ingredient.id}>
-                            {ingredient.name} ({ingredient.stockUnit})
-                          </option>
-                        ))}
-                    </select>
-                  </label>
+                        .map((ingredient) => ({
+                          id: ingredient.id,
+                          label: ingredient.name,
+                          meta: ingredient.stockUnit,
+                          keywords: ingredient.aliases,
+                        }))}
+                      value={chosen.get(group.ingredientId) ?? ""}
+                      onChange={(substituteId) => choose(group.ingredientId, substituteId)}
+                      placeholder={`Keep ${group.name}`}
+                      clearLabel={`Keep ${group.name}`}
+                      disabled={pending}
+                      ariaLabel={`Swap ${group.name} for`}
+                    />
+                  </div>
                 </li>
               );
             })}
