@@ -1,15 +1,22 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, ne } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   aisles,
   ingredients,
+  mealPlanEntries,
+  mealPlans,
+  planSubstitutions,
+  recipeIngredients,
+  recipes,
   shoppingItems,
   shoppingLists,
   shops,
   stockEntries,
 } from "@/db/schema";
 import { addDays, todayIso } from "@/domain/dates";
-import { assertUnitCode, isUnitCode, toBase, type UnitCode } from "@/domain/units";
+import { type RecipeLine, scaleRecipe } from "@/domain/plan";
+import type { Slot } from "@/domain/slots";
+import { assertUnitCode, formatQuantity, isUnitCode, toBase, type UnitCode } from "@/domain/units";
 
 export interface ShoppingRow {
   readonly id: string;
@@ -118,6 +125,166 @@ export async function getShoppingRows(listId: string): Promise<ShoppingRow[]> {
     });
 }
 
+export interface ShoppingMealUse {
+  readonly entryId: string;
+  readonly recipeId: string;
+  readonly title: string;
+  readonly week: string;
+  readonly day: string;
+  readonly slot: Slot;
+  readonly portions: number;
+  readonly status: "planned" | "cooked" | "eaten" | "skipped";
+  /** How much this meal needs, formatted in the ingredient's stock unit. */
+  readonly amount: string;
+}
+
+export type ShoppingMealUses = Readonly<Record<string, readonly ShoppingMealUse[]>>;
+
+/**
+ * Which meals in the current/upcoming plan need each ingredient. Uses the same
+ * swap-aware scaling as the shopping generator, so a swapped ingredient points
+ * back at the meal that actually buys it. If there is no current/future plan
+ * with entries, fall back to the most recent past plan so a carried-over list
+ * still explains itself.
+ */
+export async function getShoppingMealUses(
+  userId: string,
+  currentWeek: string,
+): Promise<Record<string, ShoppingMealUse[]>> {
+  const db = getDb();
+  const entries = await db
+    .select({
+      id: mealPlanEntries.id,
+      recipeId: mealPlanEntries.recipeId,
+      title: recipes.title,
+      servings: recipes.servings,
+      portions: mealPlanEntries.portions,
+      day: mealPlanEntries.day,
+      slot: mealPlanEntries.slot,
+      status: mealPlanEntries.status,
+      week: mealPlans.weekStart,
+    })
+    .from(mealPlanEntries)
+    .innerJoin(mealPlans, eq(mealPlanEntries.planId, mealPlans.id))
+    .innerJoin(recipes, eq(mealPlanEntries.recipeId, recipes.id))
+    .where(
+      and(
+        eq(mealPlans.userId, userId),
+        ne(mealPlans.status, "archived"),
+        eq(mealPlanEntries.kind, "recipe"),
+        isNotNull(mealPlanEntries.recipeId),
+        ne(mealPlanEntries.status, "skipped"),
+      ),
+    )
+    .orderBy(
+      asc(mealPlans.weekStart),
+      asc(mealPlanEntries.day),
+      asc(mealPlanEntries.slot),
+      asc(mealPlanEntries.sortOrder),
+    );
+
+  if (entries.length === 0) return {};
+
+  const upcoming = entries.filter((entry) => entry.week >= currentWeek);
+  const latestWeek = entries.reduce(
+    (latest, entry) => (entry.week.localeCompare(latest) > 0 ? entry.week : latest),
+    entries[0]?.week ?? currentWeek,
+  );
+  const chosen =
+    upcoming.length > 0 ? upcoming : entries.filter((entry) => entry.week === latestWeek);
+
+  const entryIds = chosen.map((entry) => entry.id);
+  const recipeIds = [
+    ...new Set(chosen.flatMap((entry) => (entry.recipeId ? [entry.recipeId] : []))),
+  ];
+
+  const [lineRows, catalogue, swapRows] = await Promise.all([
+    db
+      .select({
+        recipeId: recipeIngredients.recipeId,
+        ingredientId: recipeIngredients.ingredientId,
+        quantity: recipeIngredients.quantity,
+        unit: recipeIngredients.unit,
+        optional: recipeIngredients.isOptional,
+        label: recipeIngredients.rawText,
+      })
+      .from(recipeIngredients)
+      .where(inArray(recipeIngredients.recipeId, recipeIds))
+      .orderBy(asc(recipeIngredients.sortOrder)),
+    db.select().from(ingredients).where(eq(ingredients.userId, userId)),
+    db
+      .select({
+        entryId: planSubstitutions.planEntryId,
+        ingredientId: planSubstitutions.ingredientId,
+        substituteId: planSubstitutions.substituteId,
+      })
+      .from(planSubstitutions)
+      .where(inArray(planSubstitutions.planEntryId, entryIds)),
+  ]);
+
+  const ingredientMap = new Map(
+    catalogue.map((item) => [
+      item.id,
+      {
+        id: item.id,
+        name: item.name,
+        stockUnit: item.stockUnit as UnitCode,
+        gramsPer: item.gramsPer ?? undefined,
+      },
+    ]),
+  );
+
+  const linesByRecipe = new Map<string, RecipeLine[]>();
+  for (const line of lineRows) {
+    const list = linesByRecipe.get(line.recipeId) ?? [];
+    list.push({
+      ingredientId: line.ingredientId,
+      quantity: line.quantity,
+      unit: line.unit !== null && isUnitCode(line.unit) ? line.unit : null,
+      optional: line.optional,
+      label: line.label,
+    });
+    linesByRecipe.set(line.recipeId, list);
+  }
+
+  const swapsByEntry = new Map<string, Map<string, string>>();
+  for (const swap of swapRows) {
+    const map = swapsByEntry.get(swap.entryId) ?? new Map<string, string>();
+    map.set(swap.ingredientId, swap.substituteId);
+    swapsByEntry.set(swap.entryId, map);
+  }
+
+  const usesByIngredient: Record<string, ShoppingMealUse[]> = {};
+  for (const entry of chosen) {
+    if (entry.recipeId === null) continue;
+    const scaled = scaleRecipe(
+      linesByRecipe.get(entry.recipeId) ?? [],
+      { portions: entry.portions, recipeServings: entry.servings },
+      ingredientMap,
+      swapsByEntry.get(entry.id) ?? new Map<string, string>(),
+    );
+    for (const requirement of scaled.requirements) {
+      const ingredient = ingredientMap.get(requirement.ingredientId);
+      if (!ingredient) continue;
+      const list = usesByIngredient[requirement.ingredientId] ?? [];
+      list.push({
+        entryId: entry.id,
+        recipeId: entry.recipeId,
+        title: entry.title,
+        week: entry.week,
+        day: entry.day,
+        slot: entry.slot,
+        portions: entry.portions,
+        status: entry.status,
+        amount: formatQuantity(requirement.amount, ingredient),
+      });
+      usesByIngredient[requirement.ingredientId] = list;
+    }
+  }
+
+  return usesByIngredient;
+}
+
 export function pendingCount(rows: readonly ShoppingRow[]): number {
   return rows.filter((row) => row.status === "pending").length;
 }
@@ -219,4 +386,86 @@ export async function completeShoppingItem(
   });
 
   return { message: `${row.label} added to the pantry.` };
+}
+
+/**
+ * Undo a tick by putting the item back on the list. The purchase stock row is
+ * removed when it is still safe to do so; if the pantry picked up more stock
+ * than this row can give back without going negative, refuse instead of
+ * corrupting the ledger. Free-text items have no stock row, so unticking just
+ * moves them back. TickTick links are cleared so a later sync does not re-tick
+ * the item from the old completed task.
+ */
+export async function undoCompleteShoppingItem(
+  userId: string,
+  itemId: string,
+): Promise<CompleteShoppingItemResult> {
+  const db = getDb();
+  const [row] = await db
+    .select({
+      id: shoppingItems.id,
+      label: shoppingItems.label,
+      status: shoppingItems.status,
+      resultingStockEntryId: shoppingItems.resultingStockEntryId,
+    })
+    .from(shoppingItems)
+    .innerJoin(shoppingLists, eq(shoppingItems.listId, shoppingLists.id))
+    .where(and(eq(shoppingItems.id, itemId), eq(shoppingLists.userId, userId)))
+    .limit(1);
+
+  if (!row) return { error: "That item is gone." };
+  if (row.status !== "ticked") return { message: `${row.label} is already on the list.` };
+
+  let purchaseId: string | null = null;
+  if (row.resultingStockEntryId !== null) {
+    const [entry] = await db
+      .select({
+        id: stockEntries.id,
+        ingredientId: stockEntries.ingredientId,
+        quantity: stockEntries.quantity,
+      })
+      .from(stockEntries)
+      .where(
+        and(
+          eq(stockEntries.id, row.resultingStockEntryId),
+          eq(stockEntries.userId, userId),
+          eq(stockEntries.shoppingItemId, row.id),
+          eq(stockEntries.reason, "purchase"),
+        ),
+      )
+      .limit(1);
+
+    if (entry) {
+      const lots = await db
+        .select({ quantity: stockEntries.quantity })
+        .from(stockEntries)
+        .where(eq(stockEntries.ingredientId, entry.ingredientId));
+      const balance = lots.reduce((total, lot) => total + lot.quantity, 0);
+      if (balance + 1e-6 < entry.quantity) {
+        return {
+          error: `Can't undo ${row.label}: some of it has already been used.`,
+        };
+      }
+      purchaseId = entry.id;
+    }
+  }
+
+  await db.transaction(async (tx) => {
+    if (purchaseId !== null) {
+      await tx.delete(stockEntries).where(eq(stockEntries.id, purchaseId));
+    }
+    await tx
+      .update(shoppingItems)
+      .set({
+        status: "pending",
+        tickedAt: null,
+        resultingStockEntryId: null,
+        ticktickTaskId: null,
+        ticktickProjectId: null,
+        ticktickTitle: null,
+      })
+      .where(eq(shoppingItems.id, row.id));
+  });
+
+  return { message: `${row.label} moved back to the list.` };
 }

@@ -1,10 +1,10 @@
 "use client";
 
-import { Check, Minus, Plus, Utensils } from "lucide-react";
+import { Check, Minus, Plus, SkipForward, Utensils } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
 import { cookEntry } from "@/actions/cook";
-import { setLeftoverPortions } from "@/actions/plan";
+import { setLeftoverPortions, skipPlanEntry } from "@/actions/plan";
 import { daysBetween } from "@/domain/dates";
 import { SLOTS } from "@/domain/slots";
 import type { LeftoverOption, PlanEntryView } from "@/lib/plan";
@@ -133,6 +133,13 @@ export function CookList({
     });
   }
 
+  function skip(entry: PlanEntryView) {
+    startTransition(async () => {
+      const result = await skipPlanEntry(entry.id);
+      setMessage(result.error ?? result.message ?? null);
+    });
+  }
+
   function card(entry: PlanEntryView) {
     const batch = entry.status === "cooked" ? batchFor(entry) : undefined;
 
@@ -156,14 +163,24 @@ export function CookList({
           </div>
 
           {entry.status === "planned" ? (
-            <button
-              type="button"
-              onClick={() => markCooked(entry)}
-              disabled={pending}
-              className="flex shrink-0 items-center gap-1.5 rounded-lg bg-neutral-900 px-3 py-2 text-xs font-medium text-white disabled:opacity-50 dark:bg-white dark:text-neutral-900"
-            >
-              <Check size={14} /> Mark cooked
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => skip(entry)}
+                disabled={pending}
+                className="flex items-center gap-1 rounded-lg border border-neutral-300 px-2.5 py-2 text-xs text-neutral-600 disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300"
+              >
+                <SkipForward size={14} /> Skip
+              </button>
+              <button
+                type="button"
+                onClick={() => markCooked(entry)}
+                disabled={pending}
+                className="flex items-center gap-1.5 rounded-lg bg-neutral-900 px-3 py-2 text-xs font-medium text-white disabled:opacity-50 dark:bg-white dark:text-neutral-900"
+              >
+                <Check size={14} /> Mark cooked
+              </button>
+            </div>
           ) : (
             <span className="flex shrink-0 items-center gap-1 rounded-full bg-neutral-100 px-2 py-1 text-xs text-neutral-600 dark:bg-neutral-900 dark:text-neutral-400">
               <Utensils size={12} /> Cooked

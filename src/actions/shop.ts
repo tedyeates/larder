@@ -21,7 +21,7 @@ import { diffAgainstPantry, planRequirements, type Shortfall } from "@/domain/pl
 import { assertUnitCode, baseUnitFor, isUnitCode, toBase, type UnitCode } from "@/domain/units";
 import { auth } from "@/lib/auth/server";
 import { rebalanceReservations, reservedByIngredient } from "@/lib/reservations";
-import { completeShoppingItem, getOpenList } from "@/lib/shop";
+import { completeShoppingItem, getOpenList, undoCompleteShoppingItem } from "@/lib/shop";
 import { completeTickTickTaskForItem, deleteTickTickTaskForItem } from "@/lib/ticktick";
 import { getOrCreateAppUser } from "@/lib/users";
 
@@ -537,6 +537,19 @@ export async function tickShoppingItem(itemId: string): Promise<ShopResult> {
   } catch {
     // Local pantry is already updated; the next sync can reconcile TickTick.
   }
+  return result;
+}
+
+/** Put a ticked item back on the list and reverse its pantry purchase. */
+export async function untickShoppingItem(itemId: string): Promise<ShopResult> {
+  const user = await context();
+  if (!user) return { error: "You are signed out." };
+
+  const result = await undoCompleteShoppingItem(user.id, itemId);
+  if (result.error) return result;
+
+  revalidatePath("/shop");
+  revalidatePath("/pantry");
   return result;
 }
 

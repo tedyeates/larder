@@ -4,7 +4,7 @@ import { TickTickSyncBar } from "@/components/ticktick-sync-bar";
 import { auth } from "@/lib/auth/server";
 import { listIngredientOptions } from "@/lib/catalogue";
 import { currentWeek } from "@/lib/plan";
-import { getOpenList, getShoppingRows } from "@/lib/shop";
+import { getOpenList, getShoppingMealUses, getShoppingRows } from "@/lib/shop";
 import { listShops } from "@/lib/shops";
 import { getTickTickSettings } from "@/lib/ticktick";
 import { getOrCreateAppUser } from "@/lib/users";
@@ -26,12 +26,14 @@ export default async function ShopPage({
   });
 
   const list = await getOpenList(user.id);
-  const [rows, ingredients, ticktick, shops, query] = await Promise.all([
+  const week = currentWeek();
+  const [rows, ingredients, ticktick, shops, query, mealUses] = await Promise.all([
     getShoppingRows(list.id),
     listIngredientOptions(user.id),
     getTickTickSettings(user.id),
     listShops(user.id),
     searchParams,
+    getShoppingMealUses(user.id, week),
   ]);
   const requestedShop = typeof query.shop === "string" ? query.shop : null;
   const selectedShopId = shops.some((shop) => shop.id === requestedShop) ? requestedShop : null;
@@ -57,7 +59,8 @@ export default async function ShopPage({
         shops={shops}
         selectedShopId={selectedShopId}
         ingredients={ingredients}
-        week={currentWeek()}
+        week={week}
+        mealUses={mealUses}
       />
     </main>
   );

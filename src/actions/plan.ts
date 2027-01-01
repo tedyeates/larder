@@ -15,12 +15,7 @@ import {
 } from "@/db/schema";
 import { daysBetween } from "@/domain/dates";
 import { availablePortions, leftoverStatusForPortions } from "@/domain/leftovers";
-import {
-  convertBetweenIngredients,
-  isUnitCode,
-  toBase,
-  type UnitCode,
-} from "@/domain/units";
+import { convertBetweenIngredients, isUnitCode, toBase, type UnitCode } from "@/domain/units";
 import { auth } from "@/lib/auth/server";
 import { ensurePlan } from "@/lib/plan";
 import { rebalanceReservations } from "@/lib/reservations";
@@ -610,6 +605,38 @@ export async function setLeftoverPortions(input: unknown): Promise<PlanActionRes
   return {
     message: portions <= 0 ? "No portions left." : `${portions} portion(s) left.`,
   };
+}
+
+export async function skipPlanEntry(entryId: string): Promise<PlanActionResult> {
+  const user = await context();
+  if (!user) return { error: "You are signed out." };
+
+  const db = getDb();
+  const [row] = await db
+    .select({
+      id: mealPlanEntries.id,
+      status: mealPlanEntries.status,
+      week: mealPlans.weekStart,
+    })
+    .from(mealPlanEntries)
+    .innerJoin(mealPlans, eq(mealPlanEntries.planId, mealPlans.id))
+    .where(and(eq(mealPlanEntries.id, entryId), eq(mealPlans.userId, user.id)))
+    .limit(1);
+  if (!row) return { error: "That entry is gone." };
+  if (row.status === "skipped") return { message: "That meal is already skipped." };
+  if (row.status !== "planned") return { error: "Only planned meals can be skipped." };
+
+  await db
+    .update(mealPlanEntries)
+    .set({ status: "skipped" })
+    .where(eq(mealPlanEntries.id, entryId));
+  await rebalanceReservations(user.id);
+
+  revalidatePath("/plan/[week]", "page");
+  revalidatePath("/plan");
+  revalidatePath("/shop");
+  revalidatePath("/pantry");
+  return { message: "Meal skipped; its ingredients are free for other meals." };
 }
 
 export async function removePlanEntry(entryId: string): Promise<PlanActionResult> {

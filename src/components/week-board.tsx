@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeftRight, Flame, Trash2, Utensils } from "lucide-react";
+import { ArrowLeftRight, Flame, SkipForward, Trash2, Utensils } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
@@ -13,6 +13,7 @@ import {
   discardDraft,
   discardLeftover,
   removePlanEntry,
+  skipPlanEntry,
 } from "@/actions/plan";
 import { generateShoppingList } from "@/actions/shop";
 import { daysBetween } from "@/domain/dates";
@@ -182,6 +183,14 @@ export function WeekBoard({
     });
   }
 
+  function skip(entry: PlanEntryView) {
+    startTransition(async () => {
+      const result = await skipPlanEntry(entry.id);
+      setMessage(result.error ?? result.message ?? null);
+      router.refresh();
+    });
+  }
+
   function remove(entry: PlanEntryView) {
     startTransition(async () => {
       const result = await removePlanEntry(entry.id);
@@ -232,9 +241,7 @@ export function WeekBoard({
               icon: <Utensils size={15} />,
               onClick: () => eat(entry),
             }
-          : entry.kind === "leftover" &&
-              entry.status === "planned" &&
-              entry.leftoverId !== null
+          : entry.kind === "leftover" && entry.status === "planned" && entry.leftoverId !== null
             ? {
                 key: "eat",
                 label: "Eat",
@@ -319,16 +326,31 @@ export function WeekBoard({
             <span className="block text-xs text-neutral-500 capitalize">{entry.status}</span>
           )}
 
-          {primary && (
-            <button
-              type="button"
-              onClick={primary.onClick}
-              disabled={pending}
-              className="mt-1 flex items-center gap-1.5 rounded-md bg-neutral-900 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50 dark:bg-white dark:text-neutral-900"
-            >
-              {primary.icon}
-              {primary.label}
-            </button>
+          {(primary || entry.status === "planned") && (
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              {primary && (
+                <button
+                  type="button"
+                  onClick={primary.onClick}
+                  disabled={pending}
+                  className="flex items-center gap-1.5 rounded-md bg-neutral-900 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50 dark:bg-white dark:text-neutral-900"
+                >
+                  {primary.icon}
+                  {primary.label}
+                </button>
+              )}
+              {entry.status === "planned" && (
+                <button
+                  type="button"
+                  onClick={() => skip(entry)}
+                  disabled={pending}
+                  className="flex items-center gap-1 rounded-md border border-neutral-300 px-2.5 py-1 text-xs text-neutral-600 disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300"
+                >
+                  <SkipForward size={14} />
+                  Skip
+                </button>
+              )}
+            </div>
           )}
         </div>
       </SwipeActions>
